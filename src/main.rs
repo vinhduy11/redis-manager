@@ -547,7 +547,7 @@ impl Root {
         let ttl = k.ttl;
         let total = k.total;
         let can_add = !kind.is_empty() && kind != "none";
-        let prompt_bar = self.prompt.as_ref().map(|(pk, text)| {
+        let prompt_bar = self.prompt.as_ref().filter(|(pk, _)| *pk != PromptKind::NewConnection).map(|(pk, text)| {
             let label = match pk {
                 PromptKind::NewConnection => "Connection URL".to_string(),
                 PromptKind::Act(Action::Rename) => "New name".to_string(),
@@ -575,7 +575,12 @@ impl Root {
             let editable = match kind.as_str() {
                 "string" => (total as usize) <= redis_client::MAX_BYTES && !v.contains('\u{FFFD}') && !v.ends_with(redis_client::CLIPPED),
                 "hash" | "zset" => {
-                    !f.is_empty() && !f.contains(char::is_whitespace) && !f.ends_with(redis_client::CLIPPED) && !v.ends_with(redis_client::CLIPPED)
+                    !f.is_empty()
+                        && !f.contains(char::is_whitespace)
+                        && !f.contains('\u{FFFD}')
+                        && !v.contains('\u{FFFD}')
+                        && !f.ends_with(redis_client::CLIPPED)
+                        && !v.ends_with(redis_client::CLIPPED)
                 }
                 "stream" => false,
                 _ => true,

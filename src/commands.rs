@@ -48,6 +48,7 @@ pub fn blocked(cmd: &str) -> bool {
             | "BLMOVE" | "BRPOPLPUSH" | "BZPOPMIN" | "BZPOPMAX" | "BLMPOP" | "BZMPOP" | "WAIT" | "WAITAOF"
             | "SAVE" | "SYNC" | "PSYNC" | "XREAD" | "XREADGROUP" | "CLIENT" | "MODULE" | "FAILOVER" | "CLUSTER"
             | "SWAPDB" | "BGREWRITEAOF" | "AUTH" | "HELLO" | "SELECT" | "MULTI" | "WATCH" | "RESET" | "SORT"
+            | "SORT_RO" | "SUNION" | "SINTER" | "SDIFF" | "ZUNION" | "ZINTER" | "ZDIFF" | "SUNIONSTORE" | "SINTERSTORE" | "SDIFFSTORE"
     )
 }
 
@@ -131,20 +132,36 @@ pub fn format_value(val: &Value, depth: usize) -> String {
 
 const MAX_REPLY_ITEMS: i64 = 5000;
 
+/// True when `LIMIT offset count` (count = 2nd value) or `COUNT n` (1st value) follows `word`
+/// with a count between 0 and `MAX_REPLY_ITEMS`.
+fn limit_ok(args: &[String], word: &str) -> bool {
+    let Some(i) = args.iter().position(|a| a.eq_ignore_ascii_case(word)) else { return false };
+    let at = if word.eq_ignore_ascii_case("LIMIT") { i + 2 } else { i + 1 };
+    args.get(at).and_then(|n| n.parse::<i64>().ok()).is_some_and(|n| (0..=MAX_REPLY_ITEMS).contains(&n))
+}
+
 /// Refuses whole-collection reads of a huge key (the reply would be read on the UI thread).
 fn too_big(con: &mut Connection, args: &[String]) -> Option<String> {
     let key = args.get(1)?;
     let len_cmd = match args[0].to_ascii_uppercase().as_str() {
         "HGETALL" | "HKEYS" | "HVALS" => "HLEN",
         "SMEMBERS" => "SCARD",
+        "SCAN" | "SSCAN" | "HSCAN" | "ZSCAN" => {
+            return (!limit_ok(args, "COUNT") && args.iter().any(|a| a.eq_ignore_ascii_case("COUNT")))
+                .then(|| format!("(refused) COUNT must be between 0 and {MAX_REPLY_ITEMS}"));
+        }
+        "SRANDMEMBER" | "HRANDFIELD" => {
+            let n: i64 = args.get(2)?.parse().ok()?;
+            return (n.abs() > MAX_REPLY_ITEMS).then(|| format!("(refused) count must be at most {MAX_REPLY_ITEMS}"));
+        }
         "ZRANGE" | "ZREVRANGE" | "ZRANGEBYSCORE" | "ZREVRANGEBYSCORE" | "ZRANGEBYLEX" => {
-            if args.iter().any(|a| a.eq_ignore_ascii_case("LIMIT")) {
+            if limit_ok(args, "LIMIT") {
                 return None;
             }
             "ZCARD"
         }
         "XRANGE" | "XREVRANGE" => {
-            if args.iter().any(|a| a.eq_ignore_ascii_case("COUNT")) {
+            if limit_ok(args, "COUNT") {
                 return None;
             }
             "XLEN"
@@ -215,6 +232,17 @@ mod tests {
         assert_eq!(action_args(Rename, "string", "k", "n").unwrap(), ["RENAMENX", "k", "n"]);
         assert!(action_args(Add, "zset", "k", "m notnum").is_err());
         assert!(action_args(Rename, "string", "k", "").is_err());
+    }
+
+    #[test]
+    fn limit_must_be_a_small_number() {
+        let a = |s: &str| tokenize(s).unwrap();
+        assert!(limit_ok(&a("ZRANGEBYSCORE k -inf +inf LIMIT 0 100"), "LIMIT"));
+        assert!(!limit_ok(&a("ZRANGEBYSCORE k -inf +inf LIMIT 0 -1"), "LIMIT"));
+        assert!(!limit_ok(&a("XRANGE k - + COUNT 99999999"), "COUNT"));
+        assert!(limit_ok(&a("XRANGE k - + COUNT 10"), "COUNT"));
+        assert!(!limit_ok(&a("XRANGE k - +"), "COUNT"));
+        assert!(blocked("sunion") && blocked("SINTER"));
     }
 
     #[test]
