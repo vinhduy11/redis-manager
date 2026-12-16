@@ -1,0 +1,162 @@
+//! Console tokenizer, key-action command builders and reply formatting (pure, unit-tested).
+use redis::{Connection, Value};
+
+/// Split a console line into args; supports "double" (with `\` escapes) and 'single' quotes.
+pub fn tokenize(line: &str) -> Result<Vec<String>, String> {
+    let (mut out, mut cur, mut has) = (Vec::new(), String::new(), false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' => {
+                has = true;
+                loop {
+                    match chars.next() {
+                        None => return Err("unterminated quote".into()),
+                        Some(q) if q == c => break,
+                        Some('\\') if c == '"' => match chars.next() {
+                            Some('n') => cur.push('\n'),
+                            Some(e) => cur.push(e),
+                            None => return Err("unterminated quote".into()),
+                        },
+                        Some(ch) => cur.push(ch),
+                    }
+                }
+            }
+            c if c.is_whitespace() => {
+                if has || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if has || !cur.is_empty() {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+/// Commands that must never run on the shared Redis (KEYS blocks the server, FLUSH* wipes it).
+pub fn blocked(cmd: &str) -> bool {
+    matches!(cmd.to_ascii_uppercase().as_str(), "KEYS" | "FLUSHDB" | "FLUSHALL")
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Action {
+    Add,
+    Rename,
+    Ttl,
+}
+
+fn v(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+/// Command for a key action; `input` is what the user typed in the prompt.
+pub fn action_args(action: Action, kind: &str, key: &str, input: &str) -> Result<Vec<String>, String> {
+    let input = input.trim();
+    if input.is_empty() && action != Action::Ttl {
+        return Err("input is empty".into());
+    }
+    match action {
+        Action::Rename => Ok(v(&["RENAME", key, input])),
+        Action::Ttl => match input {
+            "" | "-1" => Ok(v(&["PERSIST", key])),
+            n if n.parse::<u64>().is_ok() => Ok(v(&["EXPIRE", key, n])),
+            _ => Err("TTL must be seconds, or empty/-1 for no expiry".into()),
+        },
+        Action::Add => match kind {
+            "string" => Ok(v(&["SET", key, input, "KEEPTTL"])),
+            "list" => Ok(v(&["RPUSH", key, input])),
+            "set" => Ok(v(&["SADD", key, input])),
+            "hash" | "stream" => {
+                let (f, val) = input.split_once(char::is_whitespace).ok_or("use: field value")?;
+                Ok(if kind == "hash" {
+                    v(&["HSET", key, f, val.trim()])
+                } else {
+                    v(&["XADD", key, "*", f, val.trim()])
+                })
+            }
+            "zset" => {
+                let (m, score) = input.rsplit_once(char::is_whitespace).ok_or("use: member score")?;
+                score.trim().parse::<f64>().map_err(|_| "score must be a number")?;
+                Ok(v(&["ZADD", key, score.trim(), m.trim()]))
+            }
+            k => Err(format!("cannot add to type {k}")),
+        },
+    }
+}
+
+pub fn format_value(val: &Value, depth: usize) -> String {
+    match val {
+        Value::Nil => "(nil)".into(),
+        Value::Int(i) => format!("(integer) {i}"),
+        Value::BulkString(b) => format!("\"{}\"", String::from_utf8_lossy(b)),
+        Value::SimpleString(s) => s.clone(),
+        Value::Okay => "OK".into(),
+        Value::Array(a) | Value::Set(a) => {
+            if a.is_empty() {
+                return "(empty)".into();
+            }
+            let pad = "  ".repeat(depth);
+            a.iter()
+                .enumerate()
+                .map(|(i, x)| format!("{pad}{}) {}", i + 1, format_value(x, depth + 1)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+/// Run one command and return printable output (server errors included).
+pub fn exec(con: &mut Connection, args: &[String]) -> String {
+    let Some(name) = args.first() else { return String::new() };
+    if blocked(name) {
+        return format!("(blocked) {} is not allowed from this app", name.to_ascii_uppercase());
+    }
+    let mut c = redis::cmd(name);
+    c.arg(&args[1..]);
+    match c.query::<Value>(con) {
+        Ok(val) => format_value(&val, 0),
+        Err(e) => format!("(error) {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokenize_handles_quotes() {
+        assert_eq!(tokenize(r#"SET k "a b" 'c d'"#).unwrap(), ["SET", "k", "a b", "c d"]);
+        assert_eq!(tokenize(r#"SET k """#).unwrap(), ["SET", "k", ""]);
+        assert!(tokenize("SET \"x").is_err());
+    }
+
+    #[test]
+    fn dangerous_commands_are_blocked() {
+        assert!(blocked("flushall") && blocked("KEYS") && !blocked("GET"));
+    }
+
+    #[test]
+    fn action_commands() {
+        use Action::*;
+        assert_eq!(action_args(Add, "hash", "k", "f some value").unwrap(), ["HSET", "k", "f", "some value"]);
+        assert_eq!(action_args(Add, "zset", "k", "john smith 4.5").unwrap(), ["ZADD", "k", "4.5", "john smith"]);
+        assert_eq!(action_args(Add, "string", "k", "x").unwrap(), ["SET", "k", "x", "KEEPTTL"]);
+        assert_eq!(action_args(Ttl, "string", "k", "60").unwrap(), ["EXPIRE", "k", "60"]);
+        assert_eq!(action_args(Ttl, "string", "k", "").unwrap(), ["PERSIST", "k"]);
+        assert!(action_args(Ttl, "string", "k", "abc").is_err());
+        assert!(action_args(Add, "zset", "k", "m notnum").is_err());
+        assert!(action_args(Rename, "string", "k", "").is_err());
+    }
+
+    #[test]
+    fn formats_replies() {
+        let a = Value::Array(vec![Value::Int(1), Value::BulkString(b"x".to_vec())]);
+        assert_eq!(format_value(&a, 0), "1) (integer) 1\n2) \"x\"");
+        assert_eq!(format_value(&Value::Nil, 0), "(nil)");
+    }
+}

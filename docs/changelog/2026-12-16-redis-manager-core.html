@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Redis Manager core</title>
+<style>body{font:14px system-ui;max-width:760px;margin:2em auto;line-height:1.5}code{background:#eee;padding:0 3px}</style></head><body>
+<h1>Redis Manager: core features</h1>
+<h2>Specs</h2><p>A native Redis desktop manager (Rust + GPUI) like AnotherRedisDesktopManager: connections, key tree, value viewer and editor, console, search, installers for macOS, Windows and Linux.</p>
+<h2>Actions</h2><ul>
+<li>Scaffold, release workflow (dmg, exe, tar.gz), design system, tabbed layout (variants B + C).</li>
+<li><code>redis_client.rs</code>: SCAN, pipelined TYPE, bounded per-type reads. <code>commands.rs</code>: tokenizer, blocked commands, action builders, reply formatting. <code>connections.rs</code>: saved URLs. <code>key_tree.rs</code>: tree and flatten.</li>
+<li>UI: search, add / edit, rename, TTL, confirmed delete, console, multiple connections.</li>
+<li>Tests: 9 unit tests; 2 read-only integration tests against the lab Redis (<code>--ignored</code>).</li></ul>
+<h2>Tradeoffs</h2><ul>
+<li><b>Blocking calls on the UI thread</b> over a background executor: far less code; the ceiling is a slow or large server (marked <code>ponytail:</code>).</li>
+<li><b>Hand-drawn text fields</b> over a component library: no extra dependency, but no selection, cursor movement or IME.</li>
+<li><b>gpui 0.2.2</b> over 0.3.0: 0.3.0 needs a newer Rust than 1.94.</li>
+<li><b>Plain-text connections file</b> over the OS keychain: simpler; documented in the README.</li>
+<li><b>Write paths are not tested against a live server</b>: only read-only access was approved; the command builders are unit tested.</li></ul>
+</body></html>

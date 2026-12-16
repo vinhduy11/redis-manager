@@ -1,20 +1,87 @@
-# Redis Manager
+<p align="center">
+  <b>Redis Manager</b> — a fast, native desktop Redis client with a tabbed workspace, key tree, value editor and console.
+</p>
 
-Desktop Redis manager in Rust + [GPUI](https://crates.io/crates/gpui), modeled on AnotherRedisDesktopManager.
+<p align="center">
+  <a href="https://github.com/vinhduy11/redis-manager/releases/latest"><b>Download</b></a>
+  &nbsp;·&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;·&nbsp;
+  <a href="#keyboard">Keyboard</a>
+  &nbsp;·&nbsp;
+  <a href="#build-and-run">Build and run</a>
+  &nbsp;·&nbsp;
+  <a href="#security">Security</a>
+</p>
 
-## Run
+> **Early version.** The builds are not code signed or notarized, so macOS may block the first launch:
+> right-click the app, choose Open, confirm (or `xattr -dr com.apple.quarantine "/Applications/Redis Manager.app"`).
+> The Windows `.exe` and the Linux `.tar.gz` have not been tested on a real machine yet, and the Windows build is not signed, so SmartScreen warns on the first launch (More info, Run anyway).
+> Please test and [open an issue](https://github.com/vinhduy11/redis-manager/issues) when something breaks.
+
+Redis Manager is a native desktop app written in Rust with [GPUI](https://www.gpui.rs) (the UI toolkit of the Zed editor): one process, no webview, no Node. It is modeled on [AnotherRedisDesktopManager](https://github.com/qishibo/AnotherRedisDesktopManager).
+
+## Features
+
+- **Connections**: many Redis servers as tabs; add with `+`, remove with `✕`. They are saved in `~/.config/redis-manager/connections.txt`. With nothing saved, the app uses `REDIS_URL` (default `redis://127.0.0.1:6379`).
+- **Key tree**: keys are grouped into folders on `:` with a key count per folder, a colored type badge (string, hash, list, set, zset, stream), and a search box (plain text means "contains", glob characters are used as typed). Listing uses `SCAN`, never `KEYS`, and stops at 2000 keys.
+- **Tabbed values**: open several keys at once. Each read is bounded (200 items), so a huge key cannot freeze the app. An inspector shows type, TTL and item count.
+- **Edit**: click a row or press **Add / edit** to set a string, `HSET`, `RPUSH`, `SADD`, `ZADD` or `XADD`; **Rename**, **TTL** (empty = no expiry) and **Delete** (asks to confirm, uses `UNLINK`).
+- **Console**: run any Redis command with quoting (`SET k "a b"`). `KEYS`, `FLUSHDB` and `FLUSHALL` are refused.
+- **Dark, dense theme** from the design system in [`design-system/redis-manager/MASTER.md`](design-system/redis-manager/MASTER.md).
+
+## Security
+
+- Connection URLs, which may contain a password, are saved **in plain text** in `connections.txt` under your home folder. The tab label hides credentials. Use a Redis ACL user limited to what you need.
+- The console and the editor send real writes to the connected server; only `KEYS`, `FLUSHDB` and `FLUSHALL` are refused.
+- Nothing is sent anywhere except to the Redis servers you add.
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| Enter | Run the search, the console command, or apply the open prompt |
+| Esc | Cancel the prompt and the delete confirmation |
+| Cmd or Ctrl+V | Paste into the focused field |
+
+## Build and run
+
+Requirements: Rust 1.94 or newer. On macOS the full Xcode (not only the command line tools) must be installed and selected, because GPUI compiles Metal shaders: `xcrun --find metal` must resolve. `gpui` is pinned to 0.2.x because 0.3.0 needs a newer Rust than 1.94.
+
+```bash
+cargo run                       # run the app against REDIS_URL
+cargo test                      # unit tests, no network
+cargo test -- --ignored         # read-only checks against REDIS_URL (default 127.0.0.1:6379)
+cargo build --release           # target/release/redis-manager
 ```
-cargo run
-```
-Needs Rust >= 1.94. `gpui` is pinned to 0.2.x: 0.3.0 needs a newer nightly-only std API (`trim_prefix`) than the 1.94 toolchain has.
 
-## Release
-Push a tag (`git tag v0.1.0 && git push --tags`): CI builds `.dmg` (macOS arm64/x64), `.exe` (Windows) and `.tar.gz` (Linux) and attaches them to a GitHub Release (`.github/workflows/release.yml`). Binaries are unsigned.
+## Releases
+
+Push a tag `vX.Y.Z`. GitHub Actions builds a DMG for macOS (Apple Silicon and Intel), an `.exe` for Windows and a `.tar.gz` for Linux, and publishes the GitHub Release (`.github/workflows/release.yml`). Pull requests build all four targets without publishing. What changed in each version: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Project structure
-- `src/main.rs` — app entry, opens the GPUI window.
-- `.github/workflows/release.yml` — cross-platform build and release.
-- `src/theme.rs` — design tokens (from `design-system/redis-manager/MASTER.md`).
-- `src/redis_client.rs` — read-only Redis access (SCAN, per-type bounded reads); URL from `REDIS_URL`.
-- `src/key_tree.rs` — groups keys by `:` into a folder tree (tested).
-- `design-system/redis-manager/MASTER.md` — generated UI/UX design system (dark, dense, green accent).
+
+```
+├── Cargo.toml, Cargo.lock       # one binary crate, gpui 0.2 and redis 0.27
+├── src/
+│   ├── main.rs                  # window, state, key handling and all GPUI views
+│   ├── redis_client.rs          # read-only access: SCAN, TYPE, bounded per-type reads (integration tests are #[ignore])
+│   ├── commands.rs              # console tokenizer, blocked commands, key-action commands, reply formatting
+│   ├── connections.rs           # saved connection URLs and tab labels
+│   ├── key_tree.rs              # groups keys by ":" into a folder tree
+│   └── theme.rs                 # color tokens and type colors
+├── design-system/               # generated UI/UX design system (MASTER.md)
+├── .github/workflows/           # release.yml: build on PRs, DMG, exe and tar.gz on tag v*
+├── docs/                        # claude/ (reference files), changelog/ (dated reports), artifact/ (UI mockups)
+└── CHANGELOG.md, LICENSE, CLAUDE.md
+```
+
+## Design notes
+
+The design lives in [`docs/claude/`](docs/claude/): [architecture](docs/claude/architect.md), [commands](docs/claude/commands.md) and [safety](docs/claude/safety.md). The three UI layouts that were compared are in [`docs/artifact/`](docs/artifact/2026-12-16-ui-variants.html).
+
+## License
+
+[MIT](LICENSE).
+
+<sub>Not affiliated with Redis Ltd. Redis is a trademark of its owner.</sub>
