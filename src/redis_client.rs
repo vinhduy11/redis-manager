@@ -218,7 +218,8 @@ mod tests {
         // big string is capped
         run(&mut con, vec!["SET".into(), k("big"), "x".repeat(100_000), "EX".into(), "120".into()]);
         let big = key_info(&mut con, &k("big")).unwrap();
-        assert_eq!((big.rows[0].1.len(), big.total), (MAX_BYTES, 100_000));
+        assert!(big.rows[0].1.ends_with(CLIPPED) && big.rows[0].1.len() <= MAX_CELL + CLIPPED.len());
+        assert_eq!(big.total, 100_000);
 
         // SCAN finds only our keys with the pattern
         let (found, partial) = scan(&mut con, &format!("{p}*")).unwrap();
@@ -230,6 +231,19 @@ mod tests {
         assert!(run(&mut con, vec!["EVAL".into(), "return 1".into(), "0".into()]).starts_with("(blocked)"));
         assert!(run(&mut con, vec!["NOPE".into()]).starts_with("(error)"));
         assert_eq!(run(&mut con, vec!["HGET".into(), k("h"), "field".into()]), "\"one some value\"");
+
+        // whole-collection reads of a huge key are refused, small ones work
+        let big = k("bighash");
+        let mut pipe = redis::pipe();
+        for i in 0..6000 {
+            pipe.cmd("HSET").arg(&big).arg(format!("f{i}")).arg("v").ignore();
+        }
+        pipe.cmd("EXPIRE").arg(&big).arg(120).ignore();
+        let _: () = pipe.query(&mut con).unwrap();
+        assert!(run(&mut con, vec!["HGETALL".into(), big.clone()]).starts_with("(refused)"));
+        assert!(run(&mut con, vec!["HGETALL".into(), k("h")]).contains("one some value"));
+        assert!(run(&mut con, vec!["LRANGE".into(), k("l"), "0".into(), "-1".into()]).contains("item"));
+        run(&mut con, vec!["UNLINK".into(), big]);
 
         // cleanup (own keys only)
         for key in found {

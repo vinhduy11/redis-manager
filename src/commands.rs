@@ -132,11 +132,37 @@ pub fn format_value(val: &Value, depth: usize) -> String {
     }
 }
 
+const MAX_REPLY_ITEMS: i64 = 5000;
+
+/// Refuses whole-collection reads of a huge key (the reply would be read on the UI thread).
+fn too_big(con: &mut Connection, args: &[String]) -> Option<String> {
+    let key = args.get(1)?;
+    let len_cmd = match args[0].to_ascii_uppercase().as_str() {
+        "HGETALL" | "HKEYS" | "HVALS" => "HLEN",
+        "SMEMBERS" => "SCARD",
+        "LRANGE" => {
+            let (a, b) = (args.get(2)?.parse::<i64>().ok()?, args.get(3)?.parse::<i64>().ok()?);
+            if a >= 0 && b >= 0 && b - a < MAX_REPLY_ITEMS {
+                return None;
+            }
+            "LLEN"
+        }
+        _ => return None,
+    };
+    let n: i64 = redis::cmd(len_cmd).arg(key).query(con).ok()?;
+    (n > MAX_REPLY_ITEMS).then(|| {
+        format!("(refused) {key} has {n} items; use HSCAN / SSCAN, or LRANGE with a small range (max {MAX_REPLY_ITEMS})")
+    })
+}
+
 /// Run one command and return printable output (server errors included).
 pub fn exec(con: &mut Connection, args: &[String]) -> String {
     let Some(name) = args.first() else { return String::new() };
     if blocked(name) {
         return format!("(blocked) {} is not allowed from this app", name.to_ascii_uppercase());
+    }
+    if let Some(msg) = too_big(con, args) {
+        return msg;
     }
     let mut c = redis::cmd(name);
     c.arg(&args[1..]);

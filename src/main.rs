@@ -242,8 +242,9 @@ impl Root {
                     self.status = "URL must start with redis:// or rediss://".into();
                     return;
                 }
-                if self.urls.contains(&text) {
-                    self.status = "that connection already exists".into();
+                let same = connections::split_password(&text).0;
+                if self.urls.iter().any(|u| connections::split_password(u).0 == same) {
+                    self.status = "that connection already exists (same server and user)".into();
                     return;
                 }
                 if let Err(e) = redis_client::connect(&text) {
