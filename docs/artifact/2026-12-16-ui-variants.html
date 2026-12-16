@@ -1,0 +1,67 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Redis Manager — UI variants</title>
+<style>
+:root{--bg:#0F172A;--card:#1B2336;--muted:#272F42;--bd:#334155;--fg:#F8FAFC;--fm:#94A3B8;--ac:#22C55E;--dn:#EF4444}
+*{box-sizing:border-box}body{margin:0;background:#070b14;color:var(--fg);font:13px system-ui,sans-serif;padding:24px}
+h1{font-size:18px;margin:0 0 4px}p.s{color:var(--fm);margin:0 0 24px}
+h2{font-size:14px;margin:32px 0 8px}h2 small{color:var(--fm);font-weight:400}
+.win{height:420px;border:1px solid var(--bd);border-radius:10px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.row{display:flex;flex:1;min-height:0}.col{display:flex;flex-direction:column;min-height:0}
+.mono{font-family:Menlo,monospace;font-size:12px}.m{color:var(--fm)}
+.pane{border-right:1px solid var(--bd)}.card{background:var(--card)}
+.ti{padding:8px 12px;font-size:11px;color:var(--fm);text-transform:uppercase;letter-spacing:.04em}
+.it{padding:5px 12px;display:flex;gap:8px;align-items:center;cursor:pointer}.it:hover{background:var(--card)}.it.on{background:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--fm)}.dot.on{background:var(--ac)}
+.b{width:44px;text-align:center;font:10px Menlo,monospace;border:1px solid;border-radius:3px;padding:1px 0}
+.string{color:#38BDF8}.hash{color:#A78BFA}.list{color:#FBBF24}.set{color:#2DD4BF}.zset{color:#F472B6}
+.in{margin:8px;padding:5px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--card);color:var(--fm)}
+.hd{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--bd)}
+.btn{border:1px solid var(--bd);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}.btn.dn{color:var(--dn);border-color:var(--dn)}.btn.ac{color:#0F172A;background:var(--ac);border-color:var(--ac)}
+.tr{display:flex;padding:6px 12px;border-bottom:1px solid var(--bd)}.tr>:first-child{width:180px;color:var(--fm)}
+.con{height:110px;border-top:1px solid var(--bd);padding:8px 12px}.g{color:var(--ac)}
+.tabs{display:flex;background:var(--card);border-bottom:1px solid var(--bd)}.tab{padding:7px 14px;border-right:1px solid var(--bd);color:var(--fm)}.tab.on{background:var(--bg);color:var(--fg);box-shadow:inset 0 -2px var(--ac)}
+.ind{padding-left:22px}.ar{color:var(--fm);width:10px}
+.bar{display:flex;gap:12px;padding:4px 12px;border-top:1px solid var(--bd);background:var(--card);color:var(--fm);font-size:11px}
+.rail{width:44px;background:var(--card);border-right:1px solid var(--bd);display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:12px;color:var(--fm)}
+.rail .on{color:var(--ac)}
+pre{margin:0;padding:12px;color:#cbd5e1}.k{color:#A78BFA}.s2{color:#86efac}
+</style></head><body>
+<h1>Redis Manager — 3 UI variants</h1><p class="s">Same dark/dense design system. Pick one (A, B or C), or mix.</p>
+
+<h2>A — Classic 3-pane <small>connections | key tree | value. Like AnotherRedisDesktopManager, closest to the shell built now.</small></h2>
+<div class="win"><div class="row">
+ <div class="col pane card" style="width:200px"><div class="ti">Connections</div>
+  <div class="it on"><i class="dot on"></i><div>local<div class="m" style="font-size:11px">127.0.0.1:6379</div></div></div>
+  <div class="it"><i class="dot"></i><div>staging<div class="m" style="font-size:11px">staging-redis:6379</div></div></div></div>
+ <div class="col pane" style="width:270px"><div class="in">Search keys (pattern)…</div>
+  <div class="it mono"><span class="ar">▾</span>user <span class="m">(2)</span></div>
+  <div class="it mono on ind"><span class="b hash">hash</span>1001</div><div class="it mono ind"><span class="b hash">hash</span>1002</div>
+  <div class="it mono"><span class="ar">▸</span>session <span class="m">(1)</span></div>
+  <div class="it mono"><span class="b zset">zset</span>leaderboard</div></div>
+ <div class="col" style="flex:1"><div class="hd"><span class="b hash">hash</span><b class="mono" style="flex:1">user:1001</b><span class="m">no expiry</span><span class="btn dn">Delete</span></div>
+  <div class="tr mono"><span>name</span><span>Alice</span></div><div class="tr mono"><span>email</span><span>alice@example.com</span></div><div class="tr mono"><span>plan</span><span>pro</span></div></div>
+</div><div class="con card mono"><span class="m">Console</span><div class="g">127.0.0.1:6379&gt; PING</div>PONG</div></div>
+
+<h2>B — Tabbed workspace <small>VS Code style: connection tabs on top, several keys open at once, console as a bottom drawer.</small></h2>
+<div class="win"><div class="tabs"><div class="tab on">● local</div><div class="tab">○ staging</div><div class="tab">+</div></div>
+<div class="row"><div class="col pane" style="width:240px"><div class="in">Search…</div>
+  <div class="it mono"><span class="ar">▾</span>user</div><div class="it mono ind on"><span class="b hash">hash</span>1001</div>
+  <div class="it mono"><span class="b string">str</span>session:abc</div><div class="it mono"><span class="b list">list</span>queue:emails</div></div>
+ <div class="col" style="flex:1"><div class="tabs" style="background:var(--bg)"><div class="tab on mono">user:1001 ✕</div><div class="tab mono">queue:emails ✕</div></div>
+  <div class="hd"><span class="b hash">hash</span><span class="m">TTL</span><span class="mono">∞</span><span style="flex:1"></span><span class="btn">Rename</span><span class="btn ac">Add field</span><span class="btn dn">Delete</span></div>
+  <div class="tr mono"><span>name</span><span>Alice</span></div><div class="tr mono"><span>email</span><span>alice@example.com</span></div></div></div>
+<div class="bar"><span>▸ Console</span><span style="flex:1"></span><span>3 keys · Redis 7.4 · 1.2 MB · db0</span></div></div>
+
+<h2>C — Icon rail + inspector <small>Icon rail (Browse / Console / Monitor / Settings), key list, value viewer with JSON view and a right inspector for metadata.</small></h2>
+<div class="win"><div class="row"><div class="rail"><b class="on">▤</b><b>›_</b><b>◔</b><b>⚙</b></div>
+ <div class="col pane" style="width:230px"><div class="ti">local · db0 ▾</div><div class="in">Search…</div>
+  <div class="it mono on"><span class="b string">str</span>session:abc123</div><div class="it mono"><span class="b hash">hash</span>user:1001</div><div class="it mono"><span class="b set">set</span>tags:post:7</div></div>
+ <div class="col" style="flex:1"><div class="hd"><span class="b string">string</span><b class="mono" style="flex:1">session:abc123</b><span class="btn">Raw</span><span class="btn ac">JSON</span><span class="btn ac">Save</span></div>
+  <pre class="mono">{
+  <span class="k">"uid"</span>: <span class="s2">1001</span>,
+  <span class="k">"role"</span>: <span class="s2">"admin"</span>
+}</pre></div>
+ <div class="col" style="width:190px;border-left:1px solid var(--bd)"><div class="ti">Inspector</div>
+  <div class="tr" style="display:block"><div class="m">TTL</div>1800 s</div><div class="tr" style="display:block"><div class="m">Size</div>31 B</div><div class="tr" style="display:block"><div class="m">Encoding</div>embstr</div></div>
+</div></div>
+</body></html>

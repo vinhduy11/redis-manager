@@ -14,3 +14,7 @@ Push a tag (`git tag v0.1.0 && git push --tags`): CI builds `.dmg` (macOS arm64/
 ## Project structure
 - `src/main.rs` — app entry, opens the GPUI window.
 - `.github/workflows/release.yml` — cross-platform build and release.
+- `src/theme.rs` — design tokens (from `design-system/redis-manager/MASTER.md`).
+- `src/redis_client.rs` — read-only Redis access (SCAN, per-type bounded reads); URL from `REDIS_URL`.
+- `src/key_tree.rs` — groups keys by `:` into a folder tree (tested).
+- `design-system/redis-manager/MASTER.md` — generated UI/UX design system (dark, dense, green accent).
