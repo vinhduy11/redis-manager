@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-14, target: aarch64-apple-darwin, name: macos-arm64 }
+          - { os: macos-15, target: aarch64-apple-darwin, name: macos-arm64 }
           - { os: macos-15-intel, target: x86_64-apple-darwin, name: macos-x64 }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x64 }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: linux-x64 }
@@ -39,7 +39,7 @@ jobs:
       - name: Package (macOS dmg)
         if: runner.os == 'macOS'
         run: |
-          VER="${GITHUB_REF_NAME:-dev}"
+          VER="$(echo "${GITHUB_REF_NAME:-dev}" | tr / -)"
           APP="dist/Redis Manager.app"
           mkdir -p "$APP/Contents/MacOS"
           cp target/${{ matrix.target }}/release/redis-manager "$APP/Contents/MacOS/redis-manager"
@@ -61,13 +61,13 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/redis-manager.exe "dist/redis-manager-${GITHUB_REF_NAME:-dev}-${{ matrix.name }}.exe"
+          cp target/${{ matrix.target }}/release/redis-manager.exe "dist/redis-manager-$(echo "${GITHUB_REF_NAME:-dev}" | tr / -)-${{ matrix.name }}.exe"
 
       - name: Package (Linux tar.gz)
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          tar -C target/${{ matrix.target }}/release -czf "dist/redis-manager-${GITHUB_REF_NAME:-dev}-${{ matrix.name }}.tar.gz" redis-manager
+          tar -C target/${{ matrix.target }}/release -czf "dist/redis-manager-$(echo "${GITHUB_REF_NAME:-dev}" | tr / -)-${{ matrix.name }}.tar.gz" redis-manager
 
       - uses: actions/upload-artifact@v4
         with:

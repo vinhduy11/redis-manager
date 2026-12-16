@@ -7,3 +7,7 @@ edition = "2024"
 gpui = "0.2"
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 redis = "0.27"
+
+[patch.crates-io]
+# xattr 0.2.3 needs libc::ENOATTR, which libc dropped on Linux (see vendor/xattr/src/sys/mod.rs)
+xattr = { path = "vendor/xattr" }
