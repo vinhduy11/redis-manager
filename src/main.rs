@@ -565,8 +565,8 @@ impl Root {
         let rows = k.rows.iter().enumerate().map(|(i, (f, v))| {
             // Only prefill when editing is lossless; otherwise the row is not editable here.
             let editable = match kind.as_str() {
-                "string" => (total as usize) <= redis_client::MAX_BYTES && !v.contains('\u{FFFD}'),
-                "hash" | "zset" => !f.contains(char::is_whitespace),
+                "string" => (total as usize) <= redis_client::MAX_BYTES && !v.contains('\u{FFFD}') && !v.ends_with(redis_client::CLIPPED),
+                "hash" | "zset" => !f.contains(char::is_whitespace) && !v.ends_with(redis_client::CLIPPED),
                 "stream" => false,
                 _ => true,
             };

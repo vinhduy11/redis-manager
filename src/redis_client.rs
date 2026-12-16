@@ -27,6 +27,22 @@ pub fn connect(url: &str) -> redis::RedisResult<Connection> {
     Ok(con)
 }
 
+const MAX_CELL: usize = 2048;
+pub const CLIPPED: &str = "… (clipped)";
+
+/// Shortens one displayed cell so 200 huge values cannot freeze the UI.
+fn clip(mut v: String) -> String {
+    if v.len() > MAX_CELL {
+        let mut end = MAX_CELL;
+        while !v.is_char_boundary(end) {
+            end -= 1;
+        }
+        v.truncate(end);
+        v.push_str(CLIPPED);
+    }
+    v
+}
+
 fn s(b: Vec<u8>) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
@@ -119,12 +135,21 @@ pub fn key_info(con: &mut Connection, key: &str) -> redis::RedisResult<KeyInfo> 
         Some(c) => cmd(c).arg(key).query(con)?,
         None => 0,
     };
+    let rows = rows.into_iter().map(|(a, b)| (clip(a), clip(b))).collect();
     Ok(KeyInfo { kind, ttl: (ttl >= 0).then_some(ttl), rows, total })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_shortens_on_a_char_boundary() {
+        assert_eq!(clip("short".into()), "short");
+        let long = "é".repeat(3000);
+        let c = clip(long);
+        assert!(c.ends_with(CLIPPED) && c.len() <= MAX_CELL + CLIPPED.len());
+    }
 
     // Read-only against REDIS_URL (default 127.0.0.1:6379). Run: cargo test -- --ignored
     #[test]

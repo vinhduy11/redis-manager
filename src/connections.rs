@@ -4,7 +4,11 @@ use std::path::PathBuf;
 
 const SERVICE: &str = "redis-manager";
 
+/// `REDIS_MANAGER_CONNECTIONS` overrides the file location (used by tests).
 fn path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("REDIS_MANAGER_CONNECTIONS") {
+        return Some(PathBuf::from(p));
+    }
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/redis-manager/connections.txt"))
 }
 
@@ -160,5 +164,24 @@ mod tests {
         assert_eq!(e.get_password().unwrap(), "s3cret-pw");
         e.delete_credential().expect("delete");
         assert!(e.get_password().is_err());
+    }
+
+    /// Full save/load through a temp HOME and the real keychain; cleans up after itself.
+    /// Run alone: cargo test -- --ignored save_load
+    #[test]
+    #[ignore]
+    fn save_load_never_writes_the_password() {
+        let home = std::env::temp_dir().join(format!("redismgr-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        // single-threaded use: this ignored test is run on its own
+        unsafe { std::env::set_var("REDIS_MANAGER_CONNECTIONS", home.join("connections.txt")) };
+        let url = format!("redis://u:topsecret-{}@save-load-test:6379", std::process::id());
+        save(&[url.clone()]).unwrap();
+        let file = std::fs::read_to_string(path().unwrap()).unwrap();
+        assert!(!file.contains("topsecret"), "password leaked into the file: {file}");
+        assert_eq!(load(), [url.clone()]);
+        forget(&url);
+        assert_eq!(load(), [split_password(&url).0], "password gone after forget");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }
