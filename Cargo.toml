@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 gpui = "0.2"
+keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 redis = "0.27"

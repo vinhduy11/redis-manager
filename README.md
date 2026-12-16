@@ -23,7 +23,7 @@ Redis Manager is a native desktop app written in Rust with [GPUI](https://www.gp
 
 ## Features
 
-- **Connections**: many Redis servers as tabs; add with `+`, remove with `✕`. They are saved in `~/.config/redis-manager/connections.txt`. With nothing saved, the app uses `REDIS_URL` (default `redis://127.0.0.1:6379`).
+- **Connections**: many Redis servers as tabs; add with `+` (the app connects first and saves only if that works), remove with `✕`. URLs are saved in `~/.config/redis-manager/connections.txt` and passwords in the OS keychain. With nothing saved, the app uses `REDIS_URL` (default `redis://127.0.0.1:6379`).
 - **Key tree**: keys are grouped into folders on `:` with a key count per folder, a colored type badge (string, hash, list, set, zset, stream), and a search box (plain text means "contains", glob characters are used as typed). Listing uses `SCAN`, never `KEYS`, and stops at 2000 keys.
 - **Tabbed values**: open several keys at once. Each read is bounded (200 items), so a huge key cannot freeze the app. An inspector shows type, TTL and item count.
 - **Edit**: click a row or press **Add / edit** to set a string, `HSET`, `RPUSH`, `SADD`, `ZADD` or `XADD`; **Rename**, **TTL** (empty = no expiry) and **Delete** (asks to confirm, uses `UNLINK`).
@@ -32,8 +32,9 @@ Redis Manager is a native desktop app written in Rust with [GPUI](https://www.gp
 
 ## Security
 
-- Connection URLs, which may contain a password, are saved **in plain text** in `connections.txt` under your home folder. The tab label hides credentials. Use a Redis ACL user limited to what you need.
-- The console and the editor send real writes to the connected server; only `KEYS`, `FLUSHDB` and `FLUSHALL` are refused.
+- **Passwords are never written to a file.** `connections.txt` keeps each URL without its password; the password is stored in the OS keychain (macOS Keychain, Windows Credential Manager, Linux keyutils). If the keychain is unavailable, the connection works for the session and is not saved. A file from an earlier version with raw passwords is migrated on the next launch. The tab label hides credentials too. Use a Redis ACL user limited to what you need.
+- The console and the editor send real writes to the connected server. Refused: `KEYS`, `FLUSHDB`, `FLUSHALL`, scripting (`EVAL*`, `FCALL*`, `SCRIPT`, `FUNCTION`), admin (`CONFIG`, `DEBUG`, `SHUTDOWN`, `ACL`, `MIGRATE`, `REPLICAOF`) and blocking or pub/sub commands (`B*POP`, `*SUBSCRIBE`, `MONITOR`).
+- Reads are bounded: 64 KB of a string, 200 items of a collection, 2000 keys per search, console output of 200 lines. **Rename** never overwrites (`RENAMENX`) and TTL `0` is refused because it would delete the key.
 - Nothing is sent anywhere except to the Redis servers you add.
 
 ## Keyboard

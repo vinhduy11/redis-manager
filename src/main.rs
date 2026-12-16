@@ -174,9 +174,9 @@ impl Root {
     fn reload_keys(&mut self) {
         let pat = self.pattern();
         let Some(c) = self.con.as_mut() else { return };
-        match redis_client::scan(c, &pat).and_then(|keys| Ok((redis_client::kinds(c, &keys)?, keys))) {
-            Ok((kinds, keys)) => {
-                self.status = format!("{} keys", keys.len());
+        match redis_client::scan(c, &pat).and_then(|(keys, partial)| Ok((redis_client::kinds(c, &keys)?, keys, partial))) {
+            Ok((kinds, keys, partial)) => {
+                self.status = if partial { format!("{} keys (partial, narrow the search)", keys.len()) } else { format!("{} keys", keys.len()) };
                 self.kinds = keys.iter().cloned().zip(kinds).collect();
                 self.keys = keys;
             }
@@ -237,14 +237,24 @@ impl Root {
         let Some((kind, text)) = self.prompt.clone() else { return };
         match kind {
             PromptKind::NewConnection => {
+                let text = text.trim().to_string();
                 if !(text.starts_with("redis://") || text.starts_with("rediss://")) {
                     self.status = "URL must start with redis:// or rediss://".into();
                     return;
                 }
-                self.urls.push(text);
-                if let Err(e) = connections::save(&self.urls) {
-                    self.status = format!("cannot save connections: {e}");
+                if self.urls.contains(&text) {
+                    self.status = "that connection already exists".into();
+                    return;
                 }
+                if let Err(e) = redis_client::connect(&text) {
+                    self.status = format!("cannot connect, not saved: {e}");
+                    return;
+                }
+                self.urls.push(text);
+                self.status = match connections::save(&self.urls) {
+                    Ok(()) => "connection saved (password in the OS keychain)".into(),
+                    Err(e) => format!("connected, but not saved: {e}"),
+                };
                 self.connect(self.urls.len() - 1);
             }
             PromptKind::Act(action) => {
@@ -258,7 +268,11 @@ impl Root {
                     Ok(args) => {
                         let out = self.run(&args);
                         self.status = format!("{}: {out}", args[0]);
-                        if action == Action::Rename && !out.starts_with("(error)") {
+                        if action == Action::Rename && out != "(integer) 1" {
+                            if out == "(integer) 0" {
+                                self.status = "RENAMENX: target key already exists, nothing changed".into();
+                            }
+                        } else if action == Action::Rename {
                             self.close_tab(&key);
                             self.details.remove(&key);
                             self.reload_keys();
@@ -285,11 +299,17 @@ impl Root {
             Err(e) => self.console_out.push(format!("(error) {e}")),
             Ok(args) => {
                 let out = self.run(&args);
-                self.console_out.extend(out.lines().map(String::from));
-                if let Some(k) = self.active.clone() {
-                    self.load_details(&k);
+                let total = out.lines().count();
+                self.console_out.extend(out.lines().take(MAX_CONSOLE_LINES).map(String::from));
+                if total > MAX_CONSOLE_LINES {
+                    self.console_out.push(format!("… {} more lines hidden", total - MAX_CONSOLE_LINES));
                 }
-                self.reload_keys();
+                if !commands::is_read(&args[0]) {
+                    if let Some(k) = self.active.clone() {
+                        self.load_details(&k);
+                    }
+                    self.reload_keys();
+                }
             }
         }
         let n = self.console_out.len();
@@ -381,9 +401,14 @@ impl Root {
                                 .hover(|d| d.text_color(rgb(DANGER)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.urls.remove(i);
+                                    let gone = this.urls.remove(i);
+                                    connections::forget(&gone);
                                     let _ = connections::save(&this.urls);
-                                    this.connect(this.cur.min(this.urls.len() - 1));
+                                    if i < this.cur {
+                                        this.cur -= 1;
+                                    } else if i == this.cur {
+                                        this.connect(this.cur.min(this.urls.len() - 1));
+                                    }
                                     cx.notify();
                                 }))
                                 .child("✕"),
@@ -626,7 +651,7 @@ impl Render for Root {
                 .child(div().px_3().py_2().text_size(px(11.)).text_color(rgb(FG_MUTED)).child("INSPECTOR"))
                 .child(meta("Type", k.kind.clone()))
                 .child(meta("TTL", k.ttl.map_or("no expiry".into(), |t| format!("{t}s"))))
-                .child(meta("Items", k.rows.len().to_string()))
+                .child(meta("Items", if k.total as usize > k.rows.len() { format!("{} of {}", k.rows.len(), k.total) } else { k.total.to_string() }))
         });
 
         let console = div()

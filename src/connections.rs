@@ -1,6 +1,8 @@
-//! Saved connection URLs, one per line in `~/.config/redis-manager/connections.txt`.
-//! ponytail: plaintext file (URLs may embed a password); move to the OS keychain if that matters.
+//! Saved connections: `~/.config/redis-manager/connections.txt` holds URLs WITHOUT passwords;
+//! the password of each lives in the OS keychain (service `redis-manager`, account = stripped URL).
 use std::path::PathBuf;
+
+const SERVICE: &str = "redis-manager";
 
 fn path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/redis-manager/connections.txt"))
@@ -10,16 +12,89 @@ pub fn parse(text: &str) -> Vec<String> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
 }
 
-/// Saved URLs, or the `REDIS_URL` default when nothing is saved.
-pub fn load() -> Vec<String> {
-    let saved = path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default();
-    if saved.is_empty() { vec![crate::redis_client::url()] } else { saved }
+/// Split `scheme://user:pw@host` into (`scheme://user@host`, Some(pw)). No password: (url, None).
+pub fn split_password(url: &str) -> (String, Option<String>) {
+    let Some((scheme, rest)) = url.split_once("://") else { return (url.to_string(), None) };
+    let Some((userinfo, host)) = rest.rsplit_once('@') else { return (url.to_string(), None) };
+    match userinfo.split_once(':') {
+        Some((user, pw)) if !pw.is_empty() => {
+            let user = if user.is_empty() { String::new() } else { format!("{user}@") };
+            (format!("{scheme}://{user}{host}"), Some(pw.to_string()))
+        }
+        _ => (url.to_string(), None),
+    }
 }
 
-pub fn save(urls: &[String]) -> std::io::Result<()> {
+/// Inverse of `split_password`.
+pub fn with_password(stripped: &str, pw: &str) -> String {
+    let Some((scheme, rest)) = stripped.split_once("://") else { return stripped.to_string() };
+    match rest.rsplit_once('@') {
+        Some((user, host)) => format!("{scheme}://{user}:{pw}@{host}"),
+        None => format!("{scheme}://:{pw}@{rest}"),
+    }
+}
+
+fn entry(account: &str) -> Option<keyring::Entry> {
+    keyring::Entry::new(SERVICE, account).ok()
+}
+
+fn read_file() -> Vec<String> {
+    path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default()
+}
+
+/// Saved URLs with their passwords restored from the keychain. A legacy file that still has raw
+/// passwords is migrated (passwords moved to the keychain, file rewritten without them).
+/// With nothing saved, the `REDIS_URL` default (not persisted).
+pub fn load() -> Vec<String> {
+    let saved = read_file();
+    if saved.is_empty() {
+        return vec![crate::redis_client::url()];
+    }
+    let urls: Vec<String> = saved
+        .iter()
+        .map(|u| match split_password(u) {
+            (stripped, Some(pw)) => {
+                if let Some(e) = entry(&stripped) {
+                    let _ = e.set_password(&pw); // legacy file: move the password to the keychain
+                }
+                with_password(&stripped, &pw)
+            }
+            (stripped, None) => match entry(&stripped).and_then(|e| e.get_password().ok()) {
+                Some(pw) => with_password(&stripped, &pw),
+                None => stripped,
+            },
+        })
+        .collect();
+    if saved.iter().any(|u| split_password(u).1.is_some()) {
+        let _ = save(&urls);
+    }
+    urls
+}
+
+/// Writes URLs without passwords; passwords go to the keychain. Fails (and writes nothing) if a
+/// password cannot be stored, so a secret never lands in the file by accident.
+pub fn save(urls: &[String]) -> Result<(), String> {
     let Some(p) = path() else { return Ok(()) };
-    std::fs::create_dir_all(p.parent().unwrap())?;
-    std::fs::write(p, urls.join("\n") + "\n")
+    let mut lines = Vec::new();
+    for u in urls {
+        let (stripped, pw) = split_password(u);
+        if let Some(pw) = pw {
+            entry(&stripped)
+                .ok_or("no OS keychain available")?
+                .set_password(&pw)
+                .map_err(|e| format!("keychain: {e}"))?;
+        }
+        lines.push(stripped);
+    }
+    std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(p, lines.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
+/// Forget the keychain password of a removed connection.
+pub fn forget(url: &str) {
+    if let Some(e) = entry(&split_password(url).0) {
+        let _ = e.delete_credential();
+    }
 }
 
 /// Tab label: the URL without scheme and without credentials.
@@ -41,5 +116,16 @@ mod tests {
     fn label_hides_credentials() {
         assert_eq!(label("redis://user:pw@host:6379/0"), "host:6379/0");
         assert_eq!(label("redis://127.0.0.1:6379"), "127.0.0.1:6379");
+    }
+
+    #[test]
+    fn password_is_split_and_restored() {
+        let (s, pw) = split_password("redis://user:p%40ss@host:6379/0");
+        assert_eq!((s.as_str(), pw.as_deref()), ("redis://user@host:6379/0", Some("p%40ss")));
+        assert_eq!(with_password(&s, "p%40ss"), "redis://user:p%40ss@host:6379/0");
+        let (s, pw) = split_password("redis://:secret@host:6379");
+        assert_eq!((s.as_str(), pw.as_deref()), ("redis://host:6379", Some("secret")));
+        assert_eq!(with_password(&s, "secret"), "redis://:secret@host:6379");
+        assert_eq!(split_password("redis://host:6379"), ("redis://host:6379".to_string(), None));
     }
 }

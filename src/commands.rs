@@ -37,9 +37,28 @@ pub fn tokenize(line: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Commands that must never run on the shared Redis (KEYS blocks the server, FLUSH* wipes it).
+/// Commands refused on the shared Redis: KEYS blocks the server, FLUSH* wipes it, scripts and
+/// admin commands can do either behind our back, blocking and pub/sub commands would hang the UI thread.
 pub fn blocked(cmd: &str) -> bool {
-    matches!(cmd.to_ascii_uppercase().as_str(), "KEYS" | "FLUSHDB" | "FLUSHALL")
+    matches!(
+        cmd.to_ascii_uppercase().as_str(),
+        "KEYS" | "FLUSHDB" | "FLUSHALL" | "EVAL" | "EVALSHA" | "EVAL_RO" | "EVALSHA_RO" | "FCALL" | "FCALL_RO"
+            | "SCRIPT" | "FUNCTION" | "DEBUG" | "SHUTDOWN" | "CONFIG" | "ACL" | "MIGRATE" | "REPLICAOF"
+            | "SLAVEOF" | "MONITOR" | "SUBSCRIBE" | "PSUBSCRIBE" | "SSUBSCRIBE" | "BLPOP" | "BRPOP"
+            | "BLMOVE" | "BRPOPLPUSH" | "BZPOPMIN" | "BZPOPMAX" | "BLMPOP" | "BZMPOP" | "WAIT"
+    )
+}
+
+/// Read-only commands: after these the key list does not need a rescan.
+pub fn is_read(cmd: &str) -> bool {
+    const READ: &[&str] = &[
+        "GET", "MGET", "GETRANGE", "STRLEN", "EXISTS", "TYPE", "TTL", "PTTL", "HGET", "HMGET", "HGETALL",
+        "HKEYS", "HVALS", "HLEN", "HEXISTS", "HSCAN", "LRANGE", "LLEN", "LINDEX", "SMEMBERS", "SCARD",
+        "SISMEMBER", "SSCAN", "ZRANGE", "ZRANGEBYSCORE", "ZREVRANGE", "ZSCORE", "ZRANK", "ZCARD", "ZCOUNT",
+        "ZSCAN", "XRANGE", "XREVRANGE", "XLEN", "XINFO", "SCAN", "DBSIZE", "PING", "INFO", "ECHO", "TIME",
+        "OBJECT", "MEMORY", "COMMAND", "RANDOMKEY",
+    ];
+    READ.contains(&cmd.to_ascii_uppercase().as_str())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -60,11 +79,11 @@ pub fn action_args(action: Action, kind: &str, key: &str, input: &str) -> Result
         return Err("input is empty".into());
     }
     match action {
-        Action::Rename => Ok(v(&["RENAME", key, input])),
+        Action::Rename => Ok(v(&["RENAMENX", key, input])),
         Action::Ttl => match input {
             "" | "-1" => Ok(v(&["PERSIST", key])),
-            n if n.parse::<u64>().is_ok() => Ok(v(&["EXPIRE", key, n])),
-            _ => Err("TTL must be seconds, or empty/-1 for no expiry".into()),
+            n if n.parse::<u64>().is_ok_and(|s| s > 0) => Ok(v(&["EXPIRE", key, n])),
+            _ => Err("TTL must be a positive number of seconds, or empty/-1 for no expiry".into()),
         },
         Action::Add => match kind {
             "string" => Ok(v(&["SET", key, input, "KEEPTTL"])),
@@ -137,7 +156,8 @@ mod tests {
 
     #[test]
     fn dangerous_commands_are_blocked() {
-        assert!(blocked("flushall") && blocked("KEYS") && !blocked("GET"));
+        assert!(blocked("flushall") && blocked("KEYS") && blocked("eval") && blocked("Blpop") && !blocked("GET"));
+        assert!(is_read("get") && !is_read("SET") && !is_read("DEL"));
     }
 
     #[test]
@@ -149,6 +169,8 @@ mod tests {
         assert_eq!(action_args(Ttl, "string", "k", "60").unwrap(), ["EXPIRE", "k", "60"]);
         assert_eq!(action_args(Ttl, "string", "k", "").unwrap(), ["PERSIST", "k"]);
         assert!(action_args(Ttl, "string", "k", "abc").is_err());
+        assert!(action_args(Ttl, "string", "k", "0").is_err(), "EXPIRE 0 would delete the key");
+        assert_eq!(action_args(Rename, "string", "k", "n").unwrap(), ["RENAMENX", "k", "n"]);
         assert!(action_args(Add, "zset", "k", "m notnum").is_err());
         assert!(action_args(Rename, "string", "k", "").is_err());
     }
