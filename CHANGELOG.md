@@ -6,6 +6,9 @@
 - Connection passwords are stored in the OS keychain, never in `connections.txt`.
 - CI: Intel macOS runner is `macos-15-intel`, arm64 is `macos-15` (`macos-13` and `macos-14` are gone); vendored `xattr` patch (libc no longer has `ENOATTR` on Linux) so the Linux build works; branch names with `/` no longer break artifact names. All four targets build on CI.
 
+### Fixed
+- Second review: lossless-edit guard, masked password while typing a connection URL, `AUTH`/`SELECT`/`CLIENT`/`XREAD*` and other commands refused, duplicate `SCAN` keys removed, save errors on connection removal shown.
+
 ### Added
 - Search, add/edit, rename, TTL, confirmed delete, console and multiple saved connections.
 - CLAUDE.md and docs/claude reference files; README rewritten.

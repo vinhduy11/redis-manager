@@ -403,7 +403,9 @@ impl Root {
                                     cx.stop_propagation();
                                     let gone = this.urls.remove(i);
                                     connections::forget(&gone);
-                                    let _ = connections::save(&this.urls);
+                                    if let Err(e) = connections::save(&this.urls) {
+                                        this.status = format!("connection removed, but not saved: {e}");
+                                    }
                                     if i < this.cur {
                                         this.cur -= 1;
                                     } else if i == this.cur {
@@ -535,6 +537,7 @@ impl Root {
         };
         let kind = k.kind.clone();
         let ttl = k.ttl;
+        let total = k.total;
         let can_add = !kind.is_empty() && kind != "none";
         let prompt_bar = self.prompt.as_ref().map(|(pk, text)| {
             let label = match pk {
@@ -560,8 +563,15 @@ impl Root {
                 .child(div().text_size(px(11.)).text_color(rgb(FG_MUTED)).child("Enter = apply · Esc = cancel"))
         });
         let rows = k.rows.iter().enumerate().map(|(i, (f, v))| {
+            // Only prefill when editing is lossless; otherwise the row is not editable here.
+            let editable = match kind.as_str() {
+                "string" => (total as usize) <= redis_client::MAX_BYTES && !v.contains('\u{FFFD}'),
+                "hash" | "zset" => !f.contains(char::is_whitespace),
+                "stream" => false,
+                _ => true,
+            };
             let prefill = match kind.as_str() {
-                "hash" | "stream" | "zset" => format!("{f} {v}"),
+                "hash" | "zset" => format!("{f} {v}"),
                 "string" => v.clone(),
                 _ => String::new(),
             };
@@ -577,7 +587,9 @@ impl Root {
                 .font_family(MONO)
                 .hover(|d| d.bg(rgb(CARD)))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !matches!(this.prompt, Some((PromptKind::NewConnection, _))) {
+                    if !editable {
+                        this.status = "this value cannot be edited here without losing data (too large, binary, spaced field or stream)".into();
+                    } else if !matches!(this.prompt, Some((PromptKind::NewConnection, _))) {
                         this.open_prompt(Action::Add, prefill.clone());
                     }
                     cx.notify();
@@ -710,7 +722,7 @@ impl Render for Root {
                     .border_b_1()
                     .border_color(rgb(BORDER))
                     .child(div().text_size(px(11.)).text_color(rgb(FG_MUTED)).child("Connection URL · Enter = add · Esc = cancel"))
-                    .child(field(text, "", true)),
+                    .child(field(&connections::mask(text), "", true)),
             ),
             _ => None,
         };

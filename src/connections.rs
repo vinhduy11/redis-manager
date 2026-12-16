@@ -97,6 +97,19 @@ pub fn forget(url: &str) {
     }
 }
 
+/// URL for display while typing: the password becomes bullets.
+pub fn mask(url: &str) -> String {
+    match split_password(url) {
+        (stripped, Some(pw)) => {
+            let at = stripped.rfind('@').map(|i| i + 1).unwrap_or_else(|| stripped.find("://").map_or(0, |i| i + 3));
+            let (head, host) = stripped.split_at(at);
+            let head = if head.ends_with('@') { format!("{}:{}@", head.trim_end_matches('@'), "•".repeat(pw.chars().count())) } else { format!("{head}:{}@", "•".repeat(pw.chars().count())) };
+            format!("{head}{host}")
+        }
+        (s, None) => s,
+    }
+}
+
 /// Tab label: the URL without scheme and without credentials.
 pub fn label(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |x| x.1);
@@ -119,6 +132,13 @@ mod tests {
     }
 
     #[test]
+    fn mask_hides_the_password() {
+        assert_eq!(mask("redis://user:abc@host:6379"), "redis://user:•••@host:6379");
+        assert_eq!(mask("redis://:abc@host:6379"), "redis://:•••@host:6379");
+        assert_eq!(mask("redis://host:6379"), "redis://host:6379");
+    }
+
+    #[test]
     fn password_is_split_and_restored() {
         let (s, pw) = split_password("redis://user:p%40ss@host:6379/0");
         assert_eq!((s.as_str(), pw.as_deref()), ("redis://user@host:6379/0", Some("p%40ss")));
@@ -127,5 +147,18 @@ mod tests {
         assert_eq!((s.as_str(), pw.as_deref()), ("redis://host:6379", Some("secret")));
         assert_eq!(with_password(&s, "secret"), "redis://:secret@host:6379");
         assert_eq!(split_password("redis://host:6379"), ("redis://host:6379".to_string(), None));
+    }
+
+    /// Real OS keychain round trip with a throwaway account; removes it at the end.
+    /// Run: cargo test -- --ignored keychain
+    #[test]
+    #[ignore]
+    fn keychain_roundtrip() {
+        let account = format!("redis://redismgr-test-{}@keychain-test:6379", std::process::id());
+        let e = entry(&account).expect("entry");
+        e.set_password("s3cret-pw").expect("set");
+        assert_eq!(e.get_password().unwrap(), "s3cret-pw");
+        e.delete_credential().expect("delete");
+        assert!(e.get_password().is_err());
     }
 }

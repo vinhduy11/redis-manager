@@ -45,7 +45,9 @@ pub fn blocked(cmd: &str) -> bool {
         "KEYS" | "FLUSHDB" | "FLUSHALL" | "EVAL" | "EVALSHA" | "EVAL_RO" | "EVALSHA_RO" | "FCALL" | "FCALL_RO"
             | "SCRIPT" | "FUNCTION" | "DEBUG" | "SHUTDOWN" | "CONFIG" | "ACL" | "MIGRATE" | "REPLICAOF"
             | "SLAVEOF" | "MONITOR" | "SUBSCRIBE" | "PSUBSCRIBE" | "SSUBSCRIBE" | "BLPOP" | "BRPOP"
-            | "BLMOVE" | "BRPOPLPUSH" | "BZPOPMIN" | "BZPOPMAX" | "BLMPOP" | "BZMPOP" | "WAIT"
+            | "BLMOVE" | "BRPOPLPUSH" | "BZPOPMIN" | "BZPOPMAX" | "BLMPOP" | "BZMPOP" | "WAIT" | "WAITAOF"
+            | "SAVE" | "SYNC" | "PSYNC" | "XREAD" | "XREADGROUP" | "CLIENT" | "MODULE" | "FAILOVER" | "CLUSTER"
+            | "SWAPDB" | "BGREWRITEAOF" | "AUTH" | "HELLO" | "SELECT"
     )
 }
 
@@ -74,6 +76,7 @@ fn v(a: &[&str]) -> Vec<String> {
 
 /// Command for a key action; `input` is what the user typed in the prompt.
 pub fn action_args(action: Action, kind: &str, key: &str, input: &str) -> Result<Vec<String>, String> {
+    let raw = input;
     let input = input.trim();
     if input.is_empty() && action != Action::Ttl {
         return Err("input is empty".into());
@@ -86,7 +89,7 @@ pub fn action_args(action: Action, kind: &str, key: &str, input: &str) -> Result
             _ => Err("TTL must be a positive number of seconds, or empty/-1 for no expiry".into()),
         },
         Action::Add => match kind {
-            "string" => Ok(v(&["SET", key, input, "KEEPTTL"])),
+            "string" => Ok(v(&["SET", key, raw, "KEEPTTL"])),
             "list" => Ok(v(&["RPUSH", key, input])),
             "set" => Ok(v(&["SADD", key, input])),
             "hash" | "stream" => {
@@ -166,6 +169,8 @@ mod tests {
         assert_eq!(action_args(Add, "hash", "k", "f some value").unwrap(), ["HSET", "k", "f", "some value"]);
         assert_eq!(action_args(Add, "zset", "k", "john smith 4.5").unwrap(), ["ZADD", "k", "4.5", "john smith"]);
         assert_eq!(action_args(Add, "string", "k", "x").unwrap(), ["SET", "k", "x", "KEEPTTL"]);
+        assert_eq!(action_args(Add, "string", "k", " x ").unwrap()[2], " x ", "string values keep their spaces");
+        assert!(blocked("AUTH") && blocked("select") && blocked("XREAD"));
         assert_eq!(action_args(Ttl, "string", "k", "60").unwrap(), ["EXPIRE", "k", "60"]);
         assert_eq!(action_args(Ttl, "string", "k", "").unwrap(), ["PERSIST", "k"]);
         assert!(action_args(Ttl, "string", "k", "abc").is_err());

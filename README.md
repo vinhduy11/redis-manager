@@ -32,9 +32,9 @@ Redis Manager is a native desktop app written in Rust with [GPUI](https://www.gp
 
 ## Security
 
-- **Passwords are never written to a file.** `connections.txt` keeps each URL without its password; the password is stored in the OS keychain (macOS Keychain, Windows Credential Manager, Linux keyutils). If the keychain is unavailable, the connection works for the session and is not saved. A file from an earlier version with raw passwords is migrated on the next launch. The tab label hides credentials too. Use a Redis ACL user limited to what you need.
-- The console and the editor send real writes to the connected server. Refused: `KEYS`, `FLUSHDB`, `FLUSHALL`, scripting (`EVAL*`, `FCALL*`, `SCRIPT`, `FUNCTION`), admin (`CONFIG`, `DEBUG`, `SHUTDOWN`, `ACL`, `MIGRATE`, `REPLICAOF`) and blocking or pub/sub commands (`B*POP`, `*SUBSCRIBE`, `MONITOR`).
-- Reads are bounded: 64 KB of a string, 200 items of a collection, 2000 keys per search, console output of 200 lines. **Rename** never overwrites (`RENAMENX`) and TTL `0` is refused because it would delete the key.
+- **Passwords are never written to a file.** `connections.txt` keeps each URL without its password; the password is stored in the OS keychain (macOS Keychain, Windows Credential Manager, Linux keyutils). If the keychain is unavailable, the connection works for the session and is not saved. On Linux the store is the kernel keyring, which is cleared on reboot, so you re-enter passwords after a restart. A file from an earlier version with raw passwords is migrated on the next launch. The tab label hides credentials too. Use a Redis ACL user limited to what you need.
+- The console and the editor send real writes to the connected server. Refused: `KEYS`, `FLUSHDB`, `FLUSHALL`, `AUTH`, `HELLO`, `SELECT`, `CLIENT`, `XREAD*`, scripting (`EVAL*`, `FCALL*`, `SCRIPT`, `FUNCTION`), admin (`CONFIG`, `DEBUG`, `SHUTDOWN`, `ACL`, `MIGRATE`, `REPLICAOF`) and blocking or pub/sub commands (`B*POP`, `*SUBSCRIBE`, `MONITOR`).
+- Reads are bounded: 64 KB of a string, 200 items of a collection, 2000 keys per search, console output of 200 lines. Values that cannot be edited without loss (over 64 KB, binary, a hash field with a space, stream entries) are not editable in the UI. **Rename** never overwrites (`RENAMENX`) and TTL `0` is refused because it would delete the key.
 - Nothing is sent anywhere except to the Redis servers you add.
 
 ## Keyboard

@@ -6,7 +6,7 @@ pub const MAX_KEYS: usize = 2000;
 const MAX_ITEMS: usize = 200;
 /// SCAN round trips (500 keys each) before giving up on a selective pattern.
 const MAX_SCAN_ROUNDS: usize = 200;
-const MAX_BYTES: usize = 64 * 1024;
+pub const MAX_BYTES: usize = 64 * 1024;
 
 pub struct KeyInfo {
     pub kind: String,
@@ -46,6 +46,8 @@ pub fn scan(con: &mut Connection, pattern: &str) -> redis::RedisResult<(Vec<Stri
             break;
         }
     }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|k| seen.insert(k.clone())); // SCAN may return a key twice
     let partial = cursor != 0 || out.len() > MAX_KEYS;
     out.truncate(MAX_KEYS);
     Ok((out, partial))
