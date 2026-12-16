@@ -221,11 +221,15 @@ impl Root {
     fn delete_active(&mut self) {
         let Some(key) = self.active.clone() else { return };
         let out = self.run(&["UNLINK".into(), key.clone()]);
-        self.status = format!("UNLINK {key}: {out}");
+        self.confirm_delete = false;
+        if out.starts_with("(error)") {
+            self.status = format!("UNLINK {key}: {out}");
+            return;
+        }
         self.close_tab(&key);
         self.details.remove(&key);
-        self.confirm_delete = false;
         self.reload_keys();
+        self.status = format!("deleted {key} · {}", self.status);
     }
 
     fn open_prompt(&mut self, action: Action, prefill: String) {
@@ -252,11 +256,12 @@ impl Root {
                     return;
                 }
                 self.urls.push(text);
-                self.status = match connections::save(&self.urls) {
-                    Ok(()) => "connection saved (password in the OS keychain)".into(),
+                let saved = connections::save(&self.urls);
+                self.connect(self.urls.len() - 1);
+                self.status = match saved {
+                    Ok(()) => format!("connection saved · {}", self.status),
                     Err(e) => format!("connected, but not saved: {e}"),
                 };
-                self.connect(self.urls.len() - 1);
             }
             PromptKind::Act(action) => {
                 let Some(key) = self.active.clone() else { return };
@@ -268,10 +273,10 @@ impl Root {
                     }
                     Ok(args) => {
                         let out = self.run(&args);
-                        self.status = format!("{}: {out}", args[0]);
+                        let mut msg = format!("{}: {out}", args[0]);
                         if action == Action::Rename && out != "(integer) 1" {
                             if out == "(integer) 0" {
-                                self.status = "RENAMENX: target key already exists, nothing changed".into();
+                                msg = "RENAMENX: target key already exists, nothing changed".into();
                             }
                         } else if action == Action::Rename {
                             self.close_tab(&key);
@@ -282,6 +287,7 @@ impl Root {
                             self.load_details(&key);
                             self.reload_keys();
                         }
+                        self.status = msg; // after the reloads, which would overwrite it
                     }
                 }
             }
@@ -404,13 +410,14 @@ impl Root {
                                     cx.stop_propagation();
                                     let gone = this.urls.remove(i);
                                     connections::forget(&gone);
-                                    if let Err(e) = connections::save(&this.urls) {
-                                        this.status = format!("connection removed, but not saved: {e}");
-                                    }
+                                    let saved = connections::save(&this.urls);
                                     if i < this.cur {
                                         this.cur -= 1;
                                     } else if i == this.cur {
                                         this.connect(this.cur.min(this.urls.len() - 1));
+                                    }
+                                    if let Err(e) = saved {
+                                        this.status = format!("connection removed, but not saved: {e}");
                                     }
                                     cx.notify();
                                 }))
@@ -567,7 +574,9 @@ impl Root {
             // Only prefill when editing is lossless; otherwise the row is not editable here.
             let editable = match kind.as_str() {
                 "string" => (total as usize) <= redis_client::MAX_BYTES && !v.contains('\u{FFFD}') && !v.ends_with(redis_client::CLIPPED),
-                "hash" | "zset" => !f.contains(char::is_whitespace) && !v.ends_with(redis_client::CLIPPED),
+                "hash" | "zset" => {
+                    !f.is_empty() && !f.contains(char::is_whitespace) && !f.ends_with(redis_client::CLIPPED) && !v.ends_with(redis_client::CLIPPED)
+                }
                 "stream" => false,
                 _ => true,
             };

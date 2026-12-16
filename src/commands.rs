@@ -47,7 +47,7 @@ pub fn blocked(cmd: &str) -> bool {
             | "SLAVEOF" | "MONITOR" | "SUBSCRIBE" | "PSUBSCRIBE" | "SSUBSCRIBE" | "BLPOP" | "BRPOP"
             | "BLMOVE" | "BRPOPLPUSH" | "BZPOPMIN" | "BZPOPMAX" | "BLMPOP" | "BZMPOP" | "WAIT" | "WAITAOF"
             | "SAVE" | "SYNC" | "PSYNC" | "XREAD" | "XREADGROUP" | "CLIENT" | "MODULE" | "FAILOVER" | "CLUSTER"
-            | "SWAPDB" | "BGREWRITEAOF" | "AUTH" | "HELLO" | "SELECT"
+            | "SWAPDB" | "BGREWRITEAOF" | "AUTH" | "HELLO" | "SELECT" | "MULTI" | "WATCH" | "RESET" | "SORT"
     )
 }
 
@@ -93,12 +93,9 @@ pub fn action_args(action: Action, kind: &str, key: &str, input: &str) -> Result
             "list" => Ok(v(&["RPUSH", key, input])),
             "set" => Ok(v(&["SADD", key, input])),
             "hash" | "stream" => {
-                let (f, val) = input.split_once(char::is_whitespace).ok_or("use: field value")?;
-                Ok(if kind == "hash" {
-                    v(&["HSET", key, f, val.trim()])
-                } else {
-                    v(&["XADD", key, "*", f, val.trim()])
-                })
+                // the value keeps its own spaces: only the separator after the field is dropped
+                let (f, val) = raw.trim_start().split_once(char::is_whitespace).ok_or("use: field value")?;
+                Ok(if kind == "hash" { v(&["HSET", key, f, val]) } else { v(&["XADD", key, "*", f, val]) })
             }
             "zset" => {
                 let (m, score) = input.rsplit_once(char::is_whitespace).ok_or("use: member score")?;
@@ -140,6 +137,18 @@ fn too_big(con: &mut Connection, args: &[String]) -> Option<String> {
     let len_cmd = match args[0].to_ascii_uppercase().as_str() {
         "HGETALL" | "HKEYS" | "HVALS" => "HLEN",
         "SMEMBERS" => "SCARD",
+        "ZRANGE" | "ZREVRANGE" | "ZRANGEBYSCORE" | "ZREVRANGEBYSCORE" | "ZRANGEBYLEX" => {
+            if args.iter().any(|a| a.eq_ignore_ascii_case("LIMIT")) {
+                return None;
+            }
+            "ZCARD"
+        }
+        "XRANGE" | "XREVRANGE" => {
+            if args.iter().any(|a| a.eq_ignore_ascii_case("COUNT")) {
+                return None;
+            }
+            "XLEN"
+        }
         "LRANGE" => {
             let (a, b) = (args.get(2)?.parse::<i64>().ok()?, args.get(3)?.parse::<i64>().ok()?);
             if a >= 0 && b >= 0 && b - a < MAX_REPLY_ITEMS {
@@ -196,6 +205,8 @@ mod tests {
         assert_eq!(action_args(Add, "zset", "k", "john smith 4.5").unwrap(), ["ZADD", "k", "4.5", "john smith"]);
         assert_eq!(action_args(Add, "string", "k", "x").unwrap(), ["SET", "k", "x", "KEEPTTL"]);
         assert_eq!(action_args(Add, "string", "k", " x ").unwrap()[2], " x ", "string values keep their spaces");
+        assert_eq!(action_args(Add, "hash", "k", "f  x y ").unwrap(), ["HSET", "k", "f", " x y "]);
+        assert!(blocked("MULTI") && blocked("sort"));
         assert!(blocked("AUTH") && blocked("select") && blocked("XREAD"));
         assert_eq!(action_args(Ttl, "string", "k", "60").unwrap(), ["EXPIRE", "k", "60"]);
         assert_eq!(action_args(Ttl, "string", "k", "").unwrap(), ["PERSIST", "k"]);

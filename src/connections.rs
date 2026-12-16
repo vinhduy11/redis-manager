@@ -17,13 +17,19 @@ pub fn parse(text: &str) -> Vec<String> {
 }
 
 /// Split `scheme://user:pw@host` into (`scheme://user@host`, Some(pw)). No password: (url, None).
+/// `rest` (after `://`) split into (authority, tail): an `@` after the first `/` or `?` is not userinfo.
+fn authority(rest: &str) -> (&str, &str) {
+    rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()))
+}
+
 pub fn split_password(url: &str) -> (String, Option<String>) {
     let Some((scheme, rest)) = url.split_once("://") else { return (url.to_string(), None) };
-    let Some((userinfo, host)) = rest.rsplit_once('@') else { return (url.to_string(), None) };
+    let (auth, tail) = authority(rest);
+    let Some((userinfo, host)) = auth.rsplit_once('@') else { return (url.to_string(), None) };
     match userinfo.split_once(':') {
         Some((user, pw)) if !pw.is_empty() => {
             let user = if user.is_empty() { String::new() } else { format!("{user}@") };
-            (format!("{scheme}://{user}{host}"), Some(pw.to_string()))
+            (format!("{scheme}://{user}{host}{tail}"), Some(pw.to_string()))
         }
         _ => (url.to_string(), None),
     }
@@ -32,9 +38,10 @@ pub fn split_password(url: &str) -> (String, Option<String>) {
 /// Inverse of `split_password`.
 pub fn with_password(stripped: &str, pw: &str) -> String {
     let Some((scheme, rest)) = stripped.split_once("://") else { return stripped.to_string() };
-    match rest.rsplit_once('@') {
-        Some((user, host)) => format!("{scheme}://{user}:{pw}@{host}"),
-        None => format!("{scheme}://:{pw}@{rest}"),
+    let (auth, tail) = authority(rest);
+    match auth.rsplit_once('@') {
+        Some((user, host)) => format!("{scheme}://{user}:{pw}@{host}{tail}"),
+        None => format!("{scheme}://:{pw}@{auth}{tail}"),
     }
 }
 
@@ -117,7 +124,8 @@ pub fn mask(url: &str) -> String {
 /// Tab label: the URL without scheme and without credentials.
 pub fn label(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |x| x.1);
-    rest.rsplit_once('@').map_or(rest, |x| x.1).to_string()
+    let (auth, tail) = authority(rest);
+    format!("{}{tail}", auth.rsplit_once('@').map_or(auth, |x| x.1))
 }
 
 #[cfg(test)]
@@ -150,6 +158,10 @@ mod tests {
         let (s, pw) = split_password("redis://:secret@host:6379");
         assert_eq!((s.as_str(), pw.as_deref()), ("redis://host:6379", Some("secret")));
         assert_eq!(with_password(&s, "secret"), "redis://:secret@host:6379");
+        assert_eq!(split_password("redis://host:6379/0?x=a@b"), ("redis://host:6379/0?x=a@b".to_string(), None));
+        let (s, pw) = split_password("redis://:pw@host:6379/0?x=a@b");
+        assert_eq!((s.as_str(), pw.as_deref()), ("redis://host:6379/0?x=a@b", Some("pw")));
+        assert_eq!(with_password(&s, "pw"), "redis://:pw@host:6379/0?x=a@b");
         assert_eq!(split_password("redis://host:6379"), ("redis://host:6379".to_string(), None));
     }
 
