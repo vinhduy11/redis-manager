@@ -804,7 +804,10 @@ fn main() {
                 root
             },
         )
-        .unwrap();
+        .unwrap_or_else(|e| {
+            eprintln!("redis-manager: cannot open a window: {e}");
+            std::process::exit(1);
+        });
         cx.activate(true);
     });
 }

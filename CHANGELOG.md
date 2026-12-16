@@ -7,6 +7,7 @@
 - CI: Intel macOS runner is `macos-15-intel`, arm64 is `macos-15` (`macos-13` and `macos-14` are gone); vendored `xattr` patch (libc no longer has `ENOATTR` on Linux) so the Linux build works; branch names with `/` no longer break artifact names. All four targets build on CI.
 
 ### Fixed
+- A window that cannot be opened (no display) now exits with a clear message instead of a panic; Linux runtime libraries documented.
 - Third review: errors of write actions stay visible (status is set after the reloads), hash edit keeps the value's spaces and refuses empty or clipped fields, console guards ZRANGE/XRANGE families and refuses `SORT`, `MULTI`, `WATCH`, `RESET`, URLs with `@` after the host are split correctly.
 - Console refuses `HGETALL`/`HKEYS`/`HVALS`/`SMEMBERS`/`LRANGE 0 -1` on keys with more than 5000 items; a connection that differs only by password is rejected as a duplicate; release uploads only installers.
 - Each displayed cell is clipped to 2 KB; clipped values are not editable. Save/load of connections is tested end to end against the real keychain (`REDIS_MANAGER_CONNECTIONS` overrides the file path).

@@ -56,6 +56,10 @@ cargo test -- --ignored         # read-only checks against REDIS_URL (default 12
 cargo build --release           # target/release/redis-manager
 ```
 
+## Linux runtime
+
+The `.tar.gz` holds one binary. On a minimal Ubuntu it needs `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0` (checked with `ldd` on Ubuntu 22.04: with those three installed the binary loads and only stops for lack of a display), and a Vulkan driver (`libvulkan1` plus the GPU's ICD) for rendering. Running it on a real Linux desktop has not been tested.
+
 ## Releases
 
 Push a tag `vX.Y.Z`. GitHub Actions builds a DMG for macOS (Apple Silicon and Intel), an `.exe` for Windows and a `.tar.gz` for Linux, and publishes the GitHub Release (`.github/workflows/release.yml`). Pull requests build all four targets without publishing. What changed in each version: [`CHANGELOG.md`](CHANGELOG.md).
