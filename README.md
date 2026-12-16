@@ -68,7 +68,7 @@ Push a tag `vX.Y.Z`. GitHub Actions builds a DMG for macOS (Apple Silicon and In
 │   ├── main.rs                  # window, state, key handling and all GPUI views
 │   ├── redis_client.rs          # read-only access: SCAN, TYPE, bounded per-type reads (integration tests are #[ignore])
 │   ├── commands.rs              # console tokenizer, blocked commands, key-action commands, reply formatting
-│   ├── connections.rs           # saved connection URLs and tab labels
+│   ├── connections.rs           # saved connection URLs (no passwords), keychain, tab labels
 │   ├── key_tree.rs              # groups keys by ":" into a folder tree
 │   └── theme.rs                 # color tokens and type colors
 ├── design-system/               # generated UI/UX design system (MASTER.md)

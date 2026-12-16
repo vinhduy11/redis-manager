@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- Review hardening: strings read with `GETRANGE` (64 KB cap) and real sizes from `*LEN`; `SCAN` stops after 200 rounds and reports partial; console output capped and rescans only after writes; blocked scripting, admin and blocking commands; `RENAMENX`; TTL `0` refused; new connections are checked before they are saved.
+- Connection passwords are stored in the OS keychain, never in `connections.txt`.
+- CI: Intel macOS runner is `macos-15-intel`; `libc` pinned to 0.2.190 so `xattr` builds on Linux.
+
 ### Added
 - Search, add/edit, rename, TTL, confirmed delete, console and multiple saved connections.
 - CLAUDE.md and docs/claude reference files; README rewritten.
