@@ -1,6 +1,23 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Slow Query page (`SLOWLOG GET`, with Reload and Reset), opened from the connection menu.
+- Memory Analysis page: memory by type and by key prefix and the 50 biggest keys (`MEMORY USAGE` of the loaded keys).
+- Export keys (selected keys, or the loaded ones) to a JSON file in Downloads; Import keys from such a file (existing keys are kept) and Import commands from a text file, from the database menu.
+- Settings page: key delimiter and the most keys loaded per search; saved in `~/.config/redis-manager/settings.txt`.
+- History page: the write operations of this session with their time and result.
+- Value editor: a read-only Hex view next to Text.
+- The database is a select at the top of the key list (`db0 · 3 keys ▾`) instead of a list in the left panel; click it to choose a database, right-click it for Reload and Flush DB.
+- Connection page (shown when no key is open): server version, mode, role, uptime, clients, memory, ops/s, hits and misses.
+- Connection menu: Close connection, Rename, Duplicate, Mark color (a colored bar next to the connection). Names and colors are saved next to the URL (still no password).
+- Key page like the reference app: an inline TTL field with apply and reset, Refresh, Delete (two clicks), Size, Copy and, for string and JSON keys, a whole-value editor with Format JSON, Minify and Save (Cmd/Ctrl+S). Strings up to 64 KB are shown whole.
+- Database menu: Flush DB, behind a dialog that asks you to type FLUSH.
+- Select many keys and delete them at once: Cmd/Ctrl+click toggles a key (or a whole folder), Shift+click selects a range, Cmd/Ctrl+A selects all keys of the list; a selection bar offers All, Clear and a two-step Delete. Keys are removed with one `UNLINK` each (Cluster-safe).
+- Right-click Reload on a key, on a database (key list and counts; for another database only the counts) and on a connection (reconnect); Cmd/Ctrl+R reloads the current database.
+
+### Fixed
+- The macOS `.dmg` now contains a shortcut to `/Applications` next to the app, so installing is a drag and drop.
 
 ## [0.2.0] - 2026-12-17
 ### Changed

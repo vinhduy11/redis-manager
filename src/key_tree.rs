@@ -27,6 +27,20 @@ pub fn build<'a>(keys: impl IntoIterator<Item = &'a str>, delim: &str) -> Node {
     root
 }
 
+/// Keys inside the folder `path` (or the key `path` itself).
+pub fn folder_keys(keys: &[String], path: &str, delim: &str) -> Vec<String> {
+    let prefix = format!("{path}{delim}");
+    keys.iter().filter(|k| *k == path || k.starts_with(&prefix)).cloned().collect()
+}
+
+/// Items of `order` from `a` to `b`, both included, in either direction; just `b` when `a` is not in it.
+pub fn range_between(order: &[String], a: &str, b: &str) -> Vec<String> {
+    let (Some(i), Some(j)) = (order.iter().position(|k| k == a), order.iter().position(|k| k == b)) else {
+        return vec![b.to_string()];
+    };
+    order[i.min(j)..=i.max(j)].to_vec()
+}
+
 /// One visible line of the tree.
 #[derive(Debug, PartialEq)]
 pub struct Row {
@@ -76,6 +90,16 @@ mod tests {
         let t = build(["a", "a:b"], ":");
         assert_eq!(t.children["a"].key.as_deref(), Some("a"));
         assert_eq!(t.children["a"].count(), 2);
+    }
+
+    #[test]
+    fn folder_and_range_selection() {
+        let keys: Vec<String> = ["a:1", "a:2", "ab", "b"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(folder_keys(&keys, "a", ":"), ["a:1", "a:2"], "`ab` is not inside `a`");
+        assert_eq!(folder_keys(&keys, "b", ":"), ["b"]);
+        assert_eq!(range_between(&keys, "a:2", "b"), ["a:2", "ab", "b"]);
+        assert_eq!(range_between(&keys, "b", "a:1"), ["a:1", "a:2", "ab", "b"], "either direction");
+        assert_eq!(range_between(&keys, "zzz", "ab"), ["ab"]);
     }
 
     #[test]

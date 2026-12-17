@@ -121,6 +121,25 @@ pub fn parse_ttl(input: &str) -> Result<Option<u64>, String> {
     }
 }
 
+/// Keeps only the digits of `text` (a number input: typed or pasted).
+pub fn digits_only(text: &str) -> String {
+    text.chars().filter(char::is_ascii_digit).collect()
+}
+
+/// `xxd`-style dump (offset, 16 hex bytes, text) of the UTF-8 bytes of `text`.
+pub fn hex_dump(text: &str) -> String {
+    text.as_bytes()
+        .chunks(16)
+        .enumerate()
+        .map(|(i, c)| {
+            let hex: Vec<String> = c.iter().map(|b| format!("{b:02x}")).collect();
+            let asc: String = c.iter().map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' }).collect();
+            format!("{:08x}  {:<47}  {asc}", i * 16, hex.join(" "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What a TTL input accepts when typing or pasting: digits and a `-` (only `-1` is valid, but the
 /// message tells the user so instead of the key being silently ignored).
 pub fn ttl_chars(text: &str) -> String {
@@ -322,6 +341,14 @@ mod tests {
         assert_eq!(compact_json("[1, 2]").unwrap(), "[1,2]");
         assert!(pretty_json(r#"{"a":[1,2]}"#).contains("\n  \"a\": ["));
         assert_eq!(pretty_json("not json"), "not json");
+    }
+
+    #[test]
+    fn hex_dump_and_digits() {
+        assert_eq!(digits_only("1a2-3"), "123");
+        assert_eq!(hex_dump("Hi!"), "00000000  48 69 21                                         Hi!");
+        assert_eq!(hex_dump("").len(), 0);
+        assert_eq!(hex_dump(&"x".repeat(17)).lines().count(), 2);
     }
 
     #[test]

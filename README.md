@@ -25,14 +25,19 @@ Redis Manager is a native desktop app written in Rust with [GPUI](https://www.gp
 
 - **Connections**: many Redis servers as tabs; add with `+` (the app connects first and saves only if that works), remove with `✕`. URLs are saved in `~/.config/redis-manager/connections.txt` and passwords in the OS keychain. With nothing saved, the app uses `REDIS_URL` (default `redis://127.0.0.1:6379`).
 - **Key tree**: keys are grouped into folders on `:` with a key count per folder, a colored type badge (string, hash, list, set, zset, stream), and a search box (plain text means "contains", glob characters are used as typed). Listing uses `SCAN`, never `KEYS`, and stops at 2000 keys.
+- **Key page**: an inline TTL field (apply, reset), Refresh, Delete, Size and Copy; string and JSON keys open in a whole-value editor with Format JSON, Minify and Save (Cmd/Ctrl+S).
+- **Pages** (tabs next to the key tabs): **Slow Query** (`SLOWLOG`), **Memory Analysis** (by type, by prefix, biggest keys), **Settings** (key delimiter, max keys per search) and **History** (write operations of the session).
+- **Export / Import**: from the database menu, export the selected (or all loaded) keys to a JSON file in Downloads, import such a file (keys that already exist are kept), or run a text file of Redis commands. Streams and keys too big to export whole are skipped and counted.
+- **Connection page**: with no key open, the first tab shows the server version, mode, role, memory, clients and ops per second.
 - **JSON type**: RedisJSON keys (`json` badge) are shown as indented JSON and can be created and edited (the text is validated first). It needs a server with the RedisJSON module (Redis Stack); on a plain Redis the app says so.
 - **Tabbed values**: open several keys at once. Each read is bounded (200 items), so a huge key cannot freeze the app. An inspector shows type, TTL and item count.
+- **Select many keys**: Cmd/Ctrl+click toggles a key or a folder, Shift+click selects a range, Cmd/Ctrl+A selects all; the bar above the tree deletes them after a second click.
 - **Edit**: click a row or press **Add / edit** to set a string, `HSET`, `RPUSH`, `SADD`, `ZADD` or `XADD`; **Rename**, **TTL** (empty = no expiry) and **Delete** (asks to confirm, uses `UNLINK`).
-- **Right-click menus**: on a connection tab (Edit connection, Remove) and on a key in the tree or a key tab (Edit / add value, Rename, Set TTL, Delete with confirmation).
+- **Right-click menus**: on a connection (Reload, Edit connection, Remove), on a database (Reload, Open) and on a key in the tree or a key tab (Reload, Edit / add value, Rename, Set TTL, Delete with confirmation). Cmd/Ctrl+R reloads the current database.
 - **New key**: the `+ Key` button creates a key of any type, e.g. `string mykey hello`, `hash h field value`, `zset z member 1.5`; it refuses a key that already exists.
 - **Console**: light strip with an inline prompt, ↑/↓ history, Clear, Hide (Cmd/Ctrl+J) and a drag handle to resize it; replies are colored.
 - **Console (commands)**: run any Redis command with quoting (`SET k "a b"`). `KEYS`, `FLUSHDB` and `FLUSHALL` are refused.
-- **Databases**: every database of the server is listed with its key count; click one to switch.
+- **Databases**: a select at the top of the key list shows the current database and its key count; open it to switch (each database is listed with its count).
 - **Light theme** with a violet-blue accent and a console strip (mockup: [`docs/artifact/2026-12-17-ui-redesign.html`](docs/artifact/2026-12-17-ui-redesign.html)).
 
 ## Security
@@ -78,6 +83,10 @@ Push a tag `vX.Y.Z`. GitHub Actions builds a DMG for macOS (Apple Silicon and In
 │   ├── redis_client.rs          # read-only access: SCAN, TYPE, bounded per-type reads (integration tests are #[ignore])
 │   ├── commands.rs              # console tokenizer, blocked commands, key-action commands, reply formatting
 │   ├── connections.rs           # saved connection URLs (no passwords), keychain, tab labels
+│   ├── memory.rs                # memory analysis: MEMORY USAGE, grouping by type and prefix
+│   ├── transfer.rs              # export / import of keys (JSON) and command files
+│   ├── settings.rs              # key delimiter and max keys, saved as settings.txt
+│   ├── text_edit.rs             # caret editing of the text fields
 │   ├── key_tree.rs              # groups keys by ":" into a folder tree
 │   └── theme.rs                 # color tokens and type colors
 ├── vendor/xattr/                # xattr 0.2.3 with a Linux fix (libc dropped ENOATTR); see [patch.crates-io] in Cargo.toml

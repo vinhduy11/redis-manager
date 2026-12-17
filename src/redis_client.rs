@@ -2,7 +2,6 @@
 use redis::{cmd, Connection};
 use std::time::Duration;
 
-pub const MAX_KEYS: usize = 2000;
 const MAX_ITEMS: usize = 200;
 /// SCAN round trips (500 keys each) before giving up on a selective pattern.
 const MAX_SCAN_ROUNDS: usize = 200;
@@ -49,8 +48,8 @@ fn s(b: Vec<u8>) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
-/// Up to `MAX_KEYS` keys matching `pattern`, using SCAN (never KEYS). `true` = partial (a cap was hit).
-pub fn scan(con: &mut Connection, pattern: &str) -> redis::RedisResult<(Vec<String>, bool)> {
+/// Up to `limit` keys matching `pattern`, using SCAN (never KEYS). `true` = partial (a cap was hit).
+pub fn scan(con: &mut Connection, pattern: &str, limit: usize) -> redis::RedisResult<(Vec<String>, bool)> {
     let (mut cursor, mut out) = (0u64, Vec::new());
     for _ in 0..MAX_SCAN_ROUNDS {
         let (next, batch): (u64, Vec<Vec<u8>>) =
@@ -60,14 +59,14 @@ pub fn scan(con: &mut Connection, pattern: &str) -> redis::RedisResult<(Vec<Stri
         if cursor == 0 {
             break;
         }
-        if out.len() >= MAX_KEYS {
+        if out.len() >= limit {
             break;
         }
     }
     let mut seen = std::collections::HashSet::new();
     out.retain(|k| seen.insert(k.clone())); // SCAN may return a key twice
-    let partial = cursor != 0 || out.len() > MAX_KEYS;
-    out.truncate(MAX_KEYS);
+    let partial = cursor != 0 || out.len() > limit;
+    out.truncate(limit);
     Ok((out, partial))
 }
 
@@ -101,6 +100,92 @@ pub fn databases(con: &mut Connection) -> redis::RedisResult<Vec<(u32, usize)>> 
 pub fn url_db(url: &str) -> u32 {
     use redis::IntoConnectionInfo;
     url.into_connection_info().map_or(0, |i| i.redis.db.max(0) as u32)
+}
+
+/// Deletes keys with one `UNLINK` per key, pipelined in batches (safe on Redis Cluster, unlike a
+/// multi-key UNLINK). Returns how many existed.
+pub fn unlink_many(con: &mut Connection, keys: &[String]) -> redis::RedisResult<i64> {
+    let mut removed = 0;
+    for chunk in keys.chunks(200) {
+        let mut p = redis::pipe();
+        for k in chunk {
+            p.cmd("UNLINK").arg(k);
+        }
+        removed += p.query::<Vec<i64>>(con)?.iter().sum::<i64>();
+    }
+    Ok(removed)
+}
+
+/// Fields of `INFO` worth showing on the connection page, as (`INFO` key, label).
+pub const INFO_FIELDS: [(&str, &str); 14] = [
+    ("redis_version", "Redis version"),
+    ("redis_mode", "Mode"),
+    ("role", "Role"),
+    ("os", "OS"),
+    ("tcp_port", "Port"),
+    ("uptime_in_days", "Uptime (days)"),
+    ("connected_clients", "Connected clients"),
+    ("used_memory_human", "Memory used"),
+    ("used_memory_peak_human", "Memory peak"),
+    ("total_system_memory_human", "System memory"),
+    ("total_commands_processed", "Commands processed"),
+    ("instantaneous_ops_per_sec", "Ops per second"),
+    ("keyspace_hits", "Keyspace hits"),
+    ("keyspace_misses", "Keyspace misses"),
+];
+
+/// `(label, value)` for the wanted `INFO` fields found in `text` (`key:value` lines), in the wanted order.
+pub fn parse_info(text: &str, wanted: &[(&str, &str)]) -> Vec<(String, String)> {
+    wanted
+        .iter()
+        .filter_map(|(k, label)| {
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix(*k).and_then(|r| r.strip_prefix(':')))
+                .map(|v| (label.to_string(), v.trim().to_string()))
+        })
+        .collect()
+}
+
+pub fn server_info(con: &mut Connection) -> redis::RedisResult<Vec<(String, String)>> {
+    let text: String = cmd("INFO").query(con)?;
+    Ok(parse_info(&text, &INFO_FIELDS))
+}
+
+/// One `SLOWLOG GET` entry.
+#[derive(Debug, PartialEq, Clone)]
+pub struct SlowEntry {
+    pub id: i64,
+    /// Unix seconds when the command started.
+    pub at: i64,
+    pub micros: i64,
+    pub command: String,
+}
+
+pub fn parse_slowlog(v: &redis::Value) -> Vec<SlowEntry> {
+    use redis::Value::{Array, BulkString, Int, SimpleString};
+    let Array(entries) = v else { return vec![] };
+    entries
+        .iter()
+        .filter_map(|e| {
+            let Array(f) = e else { return None };
+            let (Some(Int(id)), Some(Int(at)), Some(Int(micros)), Some(Array(args))) = (f.first(), f.get(1), f.get(2), f.get(3)) else { return None };
+            let command = args
+                .iter()
+                .map(|a| match a {
+                    BulkString(b) => String::from_utf8_lossy(b).into_owned(),
+                    SimpleString(s) => s.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            Some(SlowEntry { id: *id, at: *at, micros: *micros, command })
+        })
+        .collect()
+}
+
+pub fn slowlog(con: &mut Connection, n: usize) -> redis::RedisResult<Vec<SlowEntry>> {
+    let v: redis::Value = cmd("SLOWLOG").arg("GET").arg(n).query(con)?;
+    Ok(parse_slowlog(&v))
 }
 
 /// TYPE for each key in one pipelined round trip per chunk.
@@ -191,13 +276,32 @@ pub fn key_info(con: &mut Connection, key: &str) -> redis::RedisResult<KeyInfo> 
     } else {
         total
     };
-    let rows: Vec<(String, String)> = rows.into_iter().map(|(a, b)| if json { (a, b) } else { (clip(a), clip(b)) }).collect();
+    let whole = json || kind == "string"; // json is capped by MEMORY USAGE, a string by GETRANGE
+    let rows: Vec<(String, String)> = rows.into_iter().map(|(a, b)| if whole { (a, b) } else { (clip(a), clip(b)) }).collect();
     Ok(KeyInfo { kind, ttl: (ttl >= 0).then_some(ttl), rows, total })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slowlog_entries_are_parsed() {
+        use redis::Value::{Array, BulkString, Int};
+        let entry = |id, args: &[&str]| Array(vec![Int(id), Int(1_700_000_000), Int(12_345), Array(args.iter().map(|a| BulkString(a.as_bytes().to_vec())).collect()), BulkString(b"127.0.0.1:1".to_vec()), BulkString(vec![])]);
+        let got = parse_slowlog(&Array(vec![entry(7, &["KEYS", "*"]), entry(6, &["SET", "a b", "1"]), Int(5)]));
+        assert_eq!(got.len(), 2, "garbage entries are skipped");
+        assert_eq!((got[0].id, got[0].micros, got[0].command.as_str()), (7, 12_345, "KEYS *"));
+        assert!(parse_slowlog(&Int(1)).is_empty());
+    }
+
+    #[test]
+    fn info_fields_are_picked_in_order() {
+        let text = "# Server\r\nredis_version:7.4.12\r\nos:Linux 6.1\r\n# Clients\r\nconnected_clients:3\r\nused_memory_human:1.2M\r\n";
+        let got = parse_info(text, &[("connected_clients", "Clients"), ("redis_version", "Version"), ("missing", "Nope")]);
+        assert_eq!(got, [("Clients".to_string(), "3".to_string()), ("Version".to_string(), "7.4.12".to_string())]);
+        assert!(parse_info("", &INFO_FIELDS).is_empty());
+    }
 
     #[test]
     fn keyspace_lines_are_parsed() {
@@ -221,7 +325,7 @@ mod tests {
     #[ignore]
     fn scan_and_inspect_every_key_without_error() {
         let mut con = connect(&url()).expect("connect");
-        let (keys, _) = scan(&mut con, "*").expect("scan");
+        let (keys, _) = scan(&mut con, "*", 2000).expect("scan");
         for k in keys.iter().take(50) {
             key_info(&mut con, k).unwrap_or_else(|e| panic!("{k}: {e}"));
         }
@@ -293,11 +397,11 @@ mod tests {
         // big string is capped
         run(&mut con, vec!["SET".into(), k("big"), "x".repeat(100_000), "EX".into(), "120".into()]);
         let big = key_info(&mut con, &k("big")).unwrap();
-        assert!(big.rows[0].1.ends_with(CLIPPED) && big.rows[0].1.len() <= MAX_CELL + CLIPPED.len());
+        assert_eq!(big.rows[0].1.len(), MAX_BYTES, "a string is cut at 64 KB by GETRANGE, not clipped to a cell");
         assert_eq!(big.total, 100_000);
 
         // SCAN finds only our keys with the pattern
-        let (found, partial) = scan(&mut con, &format!("{p}*")).unwrap();
+        let (found, partial) = scan(&mut con, &format!("{p}*"), 2000).unwrap();
         assert!(!partial && found.len() == 7, "{found:?}");  // before the new-key part below
 
         // console path
@@ -345,11 +449,52 @@ mod tests {
         assert!(run(&mut con, vec!["LRANGE".into(), k("l"), "0".into(), "-1".into()]).contains("item"));
         run(&mut con, vec!["UNLINK".into(), big]);
 
+        // slow log, memory analysis, export -> delete -> import round trip
+        assert!(slowlog(&mut con, 10).is_ok());
+        let mine: Vec<String> = scan(&mut con, &format!("{p}*"), 2000).unwrap().0;
+        let kinds: std::collections::HashMap<String, String> = mine.iter().map(|k| (k.clone(), key_info(&mut con, k).unwrap().kind)).collect();
+        let usage = crate::memory::read_usage(&mut con, &mine, &kinds).unwrap();
+        assert_eq!(usage.len(), mine.len());
+        assert!(usage.iter().all(|u| u.2 > 0), "MEMORY USAGE gives a size for every key");
+        let report = crate::memory::analyze(&usage, ":", 5);
+        assert_eq!((report.keys, report.top.len()), (mine.len(), 5));
+        let mut items = Vec::new();
+        for kind in ["hash", "zset", "list", "set"] {
+            let key = format!("{p}new-{kind}");
+            let i = key_info(&mut con, &key).unwrap();
+            items.push(crate::transfer::Item { key: key.clone(), kind: i.kind.clone(), ttl: i.ttl, rows: i.rows.clone() });
+        }
+        let file = crate::transfer::export_json(&items);
+        for it in &items {
+            run(&mut con, vec!["UNLINK".into(), it.key.clone()]);
+        }
+        for it in crate::transfer::parse_import(&file).unwrap() {
+            for c in crate::transfer::restore_commands(&it).unwrap() {
+                let out = run(&mut con, c);
+                assert!(!out.starts_with("(error)"), "{out}");
+            }
+            let back = key_info(&mut con, &it.key).unwrap();
+            assert_eq!(back.rows, it.rows, "{} came back unchanged", it.key);
+            assert!(back.ttl.is_some_and(|t| t > 0), "TTL restored");
+        }
+
+        // bulk delete: one UNLINK per key, counts only the keys that existed
+        let bulk: Vec<String> = (0..450).map(|i| format!("{p}bulk:{i}")).collect();
+        let mut pipe = redis::pipe();
+        for b in &bulk {
+            pipe.cmd("SET").arg(b).arg("v").arg("EX").arg(120).ignore();
+        }
+        let _: () = pipe.query(&mut con).unwrap();
+        let mut ask = bulk.clone();
+        ask.push(format!("{p}bulk:does-not-exist"));
+        assert_eq!(unlink_many(&mut con, &ask).unwrap(), 450, "crosses the 200-key batches");
+        assert!(scan(&mut con, &format!("{p}bulk:*"), 2000).unwrap().0.is_empty());
+
         // cleanup (own keys only)
-        let (leftover, _) = scan(&mut con, &format!("{p}*")).unwrap();
+        let (leftover, _) = scan(&mut con, &format!("{p}*"), 2000).unwrap();
         for key in leftover {
             run(&mut con, vec!["UNLINK".into(), key]);
         }
-        assert!(scan(&mut con, &format!("{p}*")).unwrap().0.is_empty());
+        assert!(scan(&mut con, &format!("{p}*"), 2000).unwrap().0.is_empty());
     }
 }

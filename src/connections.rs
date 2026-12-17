@@ -12,8 +12,35 @@ fn path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/redis-manager/connections.txt"))
 }
 
-pub fn parse(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
+/// Name and color mark of a saved connection (stored after the URL, separated by tabs).
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Meta {
+    pub name: String,
+    pub color: Option<u32>,
+}
+
+/// Marks a connection can get (right-click → Mark Color).
+pub const COLORS: [(&str, u32); 6] =
+    [("Red", 0xEF4444), ("Orange", 0xF97316), ("Yellow", 0xEAB308), ("Green", 0x22C55E), ("Blue", 0x3B82F6), ("Purple", 0x8B5CF6)];
+
+/// `url`, `url<TAB>name` or `url<TAB>name<TAB>#rrggbb`; blank lines and `#` comments are skipped.
+pub fn parse(text: &str) -> Vec<(String, Meta)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let mut p = l.split('\t');
+            let url = p.next().unwrap_or_default().trim().to_string();
+            let name = p.next().unwrap_or_default().trim().to_string();
+            let color = p.next().and_then(|c| u32::from_str_radix(c.trim().trim_start_matches('#'), 16).ok());
+            (url, Meta { name, color })
+        })
+        .collect()
+}
+
+/// The text shown for a connection: its name, or the address without credentials.
+pub fn display_name(url: &str, meta: &Meta) -> String {
+    if meta.name.is_empty() { label(url) } else { meta.name.clone() }
 }
 
 /// Split `scheme://user:pw@host` into (`scheme://user@host`, Some(pw)). No password: (url, None).
@@ -49,21 +76,21 @@ fn entry(account: &str) -> Option<keyring::Entry> {
     keyring::Entry::new(SERVICE, account).ok()
 }
 
-fn read_file() -> Vec<String> {
+fn read_file() -> Vec<(String, Meta)> {
     path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default()
 }
 
-/// Saved URLs with their passwords restored from the keychain. A legacy file that still has raw
+/// Saved connections with their passwords restored from the keychain. A legacy file that still has raw
 /// passwords is migrated (passwords moved to the keychain, file rewritten without them).
 /// With nothing saved, the `REDIS_URL` default (not persisted).
-pub fn load() -> Vec<String> {
+pub fn load() -> (Vec<String>, Vec<Meta>) {
     let saved = read_file();
     if saved.is_empty() {
-        return vec![crate::redis_client::url()];
+        return (vec![crate::redis_client::url()], vec![Meta::default()]);
     }
     let urls: Vec<String> = saved
         .iter()
-        .map(|u| match split_password(u) {
+        .map(|(u, _)| match split_password(u) {
             (stripped, Some(pw)) => {
                 if let Some(e) = entry(&stripped) {
                     let _ = e.set_password(&pw); // legacy file: move the password to the keychain
@@ -76,18 +103,19 @@ pub fn load() -> Vec<String> {
             },
         })
         .collect();
-    if saved.iter().any(|u| split_password(u).1.is_some()) {
-        let _ = save(&urls);
+    let metas: Vec<Meta> = saved.iter().map(|(_, m)| m.clone()).collect();
+    if saved.iter().any(|(u, _)| split_password(u).1.is_some()) {
+        let _ = save(&urls, &metas);
     }
-    urls
+    (urls, metas)
 }
 
-/// Writes URLs without passwords; passwords go to the keychain. Fails (and writes nothing) if a
-/// password cannot be stored, so a secret never lands in the file by accident.
-pub fn save(urls: &[String]) -> Result<(), String> {
+/// Writes URLs without passwords (with their name and color); passwords go to the keychain. Fails (and
+/// writes nothing) if a password cannot be stored, so a secret never lands in the file by accident.
+pub fn save(urls: &[String], metas: &[Meta]) -> Result<(), String> {
     let Some(p) = path() else { return Ok(()) };
     let mut lines = Vec::new();
-    for u in urls {
+    for (i, u) in urls.iter().enumerate() {
         let (stripped, pw) = split_password(u);
         if let Some(pw) = pw {
             entry(&stripped)
@@ -95,7 +123,13 @@ pub fn save(urls: &[String]) -> Result<(), String> {
                 .set_password(&pw)
                 .map_err(|e| format!("keychain: {e}"))?;
         }
-        lines.push(stripped);
+        let m = metas.get(i).cloned().unwrap_or_default();
+        let name = m.name.replace(['\t', '\n'], " ");
+        lines.push(match m.color {
+            Some(c) => format!("{stripped}\t{name}\t#{c:06X}"),
+            None if name.is_empty() => stripped,
+            None => format!("{stripped}\t{name}"),
+        });
     }
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(p, lines.join("\n") + "\n").map_err(|e| e.to_string())
@@ -145,7 +179,19 @@ mod tests {
 
     #[test]
     fn parse_skips_blank_and_comments() {
-        assert_eq!(parse("# c\n\nredis://a:1\n  redis://b:2  \n"), ["redis://a:1", "redis://b:2"]);
+        let p = parse("# c\n\nredis://a:1\n  redis://b:2  \n");
+        assert_eq!(p.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["redis://a:1", "redis://b:2"]);
+        assert!(p.iter().all(|x| x.1 == Meta::default()));
+    }
+
+    #[test]
+    fn name_and_color_are_parsed() {
+        let p = parse("redis://a:1\tprod db\t#EF4444\nredis://b:2\tstaging\nredis://c:3\t\t#22c55e\n");
+        assert_eq!(p[0], ("redis://a:1".to_string(), Meta { name: "prod db".into(), color: Some(0xEF4444) }));
+        assert_eq!(p[1].1, Meta { name: "staging".into(), color: None });
+        assert_eq!(p[2].1, Meta { name: String::new(), color: Some(0x22C55E) });
+        assert_eq!(display_name("redis://u:pw@h:1", &Meta::default()), "h:1");
+        assert_eq!(display_name("redis://h:1", &Meta { name: "x".into(), color: None }), "x");
     }
 
     #[test]
@@ -202,12 +248,14 @@ mod tests {
         // single-threaded use: this ignored test is run on its own
         unsafe { std::env::set_var("REDIS_MANAGER_CONNECTIONS", home.join("connections.txt")) };
         let url = format!("redis://u:topsecret-{}@save-load-test:6379", std::process::id());
-        save(&[url.clone()]).unwrap();
+        save(&[url.clone()], &[Meta { name: "my db".into(), color: Some(0x3B82F6) }]).unwrap();
         let file = std::fs::read_to_string(path().unwrap()).unwrap();
         assert!(!file.contains("topsecret"), "password leaked into the file: {file}");
-        assert_eq!(load(), [url.clone()]);
+        let (urls, metas) = load();
+        assert_eq!(urls, [url.clone()]);
+        assert_eq!(metas[0], Meta { name: "my db".into(), color: Some(0x3B82F6) });
         forget(&url);
-        assert_eq!(load(), [split_password(&url).0], "password gone after forget");
+        assert_eq!(load().0, [split_password(&url).0], "password gone after forget");
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

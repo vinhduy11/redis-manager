@@ -40,7 +40,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           VER="$(echo "${GITHUB_REF_NAME:-dev}" | tr / -)"
-          APP="dist/Redis Manager.app"
+          # the dmg shows the app next to a shortcut to /Applications, so installing is a drag and drop
+          mkdir -p dist/dmg
+          ln -s /Applications dist/dmg/Applications
+          APP="dist/dmg/Redis Manager.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp packaging/icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
           cp target/${{ matrix.target }}/release/redis-manager "$APP/Contents/MacOS/redis-manager"
@@ -55,7 +58,7 @@ jobs:
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
-          hdiutil create -volname "Redis Manager" -srcfolder "$APP" -ov -format UDZO \
+          hdiutil create -volname "Redis Manager" -srcfolder dist/dmg -ov -format UDZO \
             "dist/redis-manager-$VER-${{ matrix.name }}.dmg"
 
       - name: Package (Windows exe)
