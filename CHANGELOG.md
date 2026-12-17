@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.1.2] - 2026-12-17
 ### Changed
 - Review hardening: strings read with `GETRANGE` (64 KB cap) and real sizes from `*LEN`; `SCAN` stops after 200 rounds and reports partial; console output capped and rescans only after writes; blocked scripting, admin and blocking commands; `RENAMENX`; TTL `0` refused; new connections are checked before they are saved.
 - Connection passwords are stored in the OS keychain, never in `connections.txt`.
