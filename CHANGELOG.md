@@ -18,6 +18,8 @@
 - Second review: lossless-edit guard, masked password while typing a connection URL, `AUTH`/`SELECT`/`CLIENT`/`XREAD*` and other commands refused, duplicate `SCAN` keys removed, save errors on connection removal shown.
 
 ### Added
+- App icon (gradient squircle with a white key): `.icns` in the macOS bundle, `.ico` embedded in the Windows `.exe`, `redis-manager.png` in the Linux archive.
+
 - Search, add/edit, rename, TTL, confirmed delete, console and multiple saved connections.
 - CLAUDE.md and docs/claude reference files; README rewritten.
 - Live Redis data (read-only) replaces mock data; `REDIS_URL` env var.

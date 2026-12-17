@@ -41,12 +41,14 @@ jobs:
         run: |
           VER="$(echo "${GITHUB_REF_NAME:-dev}" | tr / -)"
           APP="dist/Redis Manager.app"
-          mkdir -p "$APP/Contents/MacOS"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp packaging/icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
           cp target/${{ matrix.target }}/release/redis-manager "$APP/Contents/MacOS/redis-manager"
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>
             <key>CFBundleName</key><string>Redis Manager</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundleExecutable</key><string>redis-manager</string>
             <key>CFBundleIdentifier</key><string>dev.redis-manager</string>
             <key>CFBundlePackageType</key><string>APPL</string>
@@ -67,7 +69,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          tar -C target/${{ matrix.target }}/release -czf "dist/redis-manager-$(echo "${GITHUB_REF_NAME:-dev}" | tr / -)-${{ matrix.name }}.tar.gz" redis-manager
+          cp packaging/icon/icon.png target/${{ matrix.target }}/release/redis-manager.png
+          tar -C target/${{ matrix.target }}/release -czf "dist/redis-manager-$(echo "${GITHUB_REF_NAME:-dev}" | tr / -)-${{ matrix.name }}.tar.gz" redis-manager redis-manager.png
 
       - uses: actions/upload-artifact@v4
         with:

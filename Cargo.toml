@@ -11,3 +11,6 @@ redis = "0.27"
 [patch.crates-io]
 # xattr 0.2.3 needs libc::ENOATTR, which libc dropped on Linux (see vendor/xattr/src/sys/mod.rs)
 xattr = { path = "vendor/xattr" }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

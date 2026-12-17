@@ -76,6 +76,8 @@ Push a tag `vX.Y.Z`. GitHub Actions builds a DMG for macOS (Apple Silicon and In
 │   ├── key_tree.rs              # groups keys by ":" into a folder tree
 │   └── theme.rs                 # color tokens and type colors
 ├── vendor/xattr/                # xattr 0.2.3 with a Linux fix (libc dropped ENOATTR); see [patch.crates-io] in Cargo.toml
+├── packaging/icon/              # app icon: icon.svg (source), build_icons.sh, generated icon.png, AppIcon.icns, icon.ico
+├── build.rs                     # embeds icon.ico into the Windows .exe
 ├── design-system/               # generated UI/UX design system (MASTER.md)
 ├── .github/workflows/           # release.yml: build on PRs, DMG, exe and tar.gz on tag v*
 ├── docs/                        # claude/ (reference files), changelog/ (dated reports), artifact/ (UI mockups)
