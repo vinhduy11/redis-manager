@@ -88,3 +88,20 @@ mod tests {
         assert_eq!(labels, [(0, "queue"), (0, "user"), (1, "1"), (1, "2")]);
     }
 }
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn tree_build_cost() {
+        let keys: Vec<String> = (0..2000).map(|i| format!("app:{}:user:{}:session:{}", i % 20, i % 300, i)).collect();
+        let t = std::time::Instant::now();
+        for _ in 0..50 {
+            let tree = build(keys.iter().map(|k| k.as_str()), ":");
+            let ex: HashSet<String> = (0..20).map(|i| format!("app:{i}")).chain(["app".to_string()]).collect();
+            std::hint::black_box(flatten(&tree, ":", &ex));
+        }
+        eprintln!("build+flatten 2000 keys: {:?} per render", t.elapsed() / 50);
+    }
+}

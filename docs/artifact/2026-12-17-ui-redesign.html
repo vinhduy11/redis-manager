@@ -1,0 +1,123 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Redis Manager — UI redesign demos</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#cfd6e4;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#1e293b;padding:28px}
+h1{font-size:18px;margin:0 0 4px}p.s{color:#475569;margin:0 0 20px}h2{font-size:14px;margin:30px 0 8px}h2 small{font-weight:400;color:#475569}
+.win{height:520px;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 12px 40px #0004;position:relative}
+.bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}
+.dots i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px}.dots i:nth-child(1){background:#ff5f57}.dots i:nth-child(2){background:#febc2e}.dots i:nth-child(3){background:#28c840}
+.body{display:flex;flex:1;min-height:0}.col{display:flex;flex-direction:column;min-height:0}
+.mono{font-family:Menlo,Consolas,monospace;font-size:12px}
+.b{display:inline-block;min-width:46px;text-align:center;font:600 10px Menlo,monospace;border-radius:5px;padding:2px 0}
+.row{display:flex;align-items:center;gap:8px}
+.sp{flex:1}.pad{padding:10px 14px}.lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.btn{border-radius:7px;padding:5px 11px;font-size:12px;font-weight:500;cursor:pointer}
+.menu{position:absolute;border-radius:9px;padding:5px;width:190px;font-size:12px}.menu div{padding:6px 10px;border-radius:5px}
+/* ---------- A: light, clean ---------- */
+.A{background:#fff;border:1px solid #e2e8f0}.A .bar{background:#f8fafc;border-bottom:1px solid #e2e8f0}
+.A .src{width:210px;background:#f8fafc;border-right:1px solid #e2e8f0}.A .lbl{color:#94a3b8}
+.A .it{padding:7px 12px;margin:1px 8px;border-radius:8px;display:flex;gap:9px;align-items:center;color:#334155}.A .it.on{background:#eef2ff;color:#4338ca;font-weight:600}
+.A .dot{width:9px;height:9px;border-radius:50%;background:#22c55e}.A .dot.off{background:#cbd5e1}
+.A .keys{width:290px;border-right:1px solid #e2e8f0}.A .in{margin:10px 12px 6px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;color:#94a3b8;background:#fff}
+.A .db{margin:0 12px 6px;padding:7px 10px;border-radius:8px;background:#f1f5f9;display:flex;justify-content:space-between;color:#334155}
+.A .k{padding:5px 12px;display:flex;gap:8px;align-items:center}.A .k.on{background:#eef2ff}.A .k:hover{background:#f1f5f9}
+.A .tabs{display:flex;border-bottom:1px solid #e2e8f0;background:#f8fafc}.A .tab{padding:9px 14px;color:#64748b}.A .tab.on{background:#fff;color:#1e293b;box-shadow:inset 0 -2px #6366f1}
+.A .btn{border:1px solid #cbd5e1;background:#fff;color:#334155}.A .btn.p{background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;border:0}.A .btn.d{color:#dc2626;border-color:#fecaca;background:#fef2f2}
+.A table{width:100%;border-collapse:collapse}.A td{padding:8px 14px;border-bottom:1px solid #f1f5f9}.A td:first-child{width:180px;color:#64748b}
+.A .insp{width:190px;border-left:1px solid #e2e8f0;background:#f8fafc}.A .insp div.m{padding:9px 14px;border-bottom:1px solid #e2e8f0}.A .insp small{display:block;color:#94a3b8}
+.A .con{border-top:1px solid #e2e8f0;background:#f8fafc;padding:8px 14px;height:96px}.A .g{color:#7c3aed}
+.A .menu{background:#fff;border:1px solid #e2e8f0;box-shadow:0 10px 30px #0002}.A .menu div:hover{background:#eef2ff}
+/* ---------- B: macOS native source list ---------- */
+.B{background:#ececec}.B .bar{background:linear-gradient(#e8e8e8,#d6d6d6);border-bottom:1px solid #bdbdbd}
+.B .src{width:200px;background:#e4e8ef;border-right:1px solid #c8ccd4}.B .lbl{color:#8a8f99}
+.B .it{padding:5px 10px;margin:1px 8px;border-radius:6px;display:flex;gap:8px;align-items:center;color:#1c1c1e}.B .it.on{background:#0a84ff;color:#fff}
+.B .main{background:#fff;flex:1}.B .tool{padding:8px 12px;background:#f6f6f6;border-bottom:1px solid #d9d9d9;display:flex;gap:8px;align-items:center}
+.B .in{padding:5px 10px;border-radius:7px;background:#e9e9ea;color:#8e8e93;flex:1}
+.B .btn{background:#fff;border:1px solid #c7c7cc;color:#1c1c1e}.B .btn.p{background:#0a84ff;color:#fff;border-color:#0a84ff}.B .btn.d{color:#ff3b30}
+.B table{width:100%;border-collapse:collapse}.B th{text-align:left;padding:6px 14px;color:#8e8e93;font-weight:500;border-bottom:1px solid #d9d9d9;background:#fafafa}.B td{padding:7px 14px}.B tr:nth-child(even) td{background:#f5f7fa}
+.B .tree{width:260px;border-right:1px solid #d9d9d9;background:#fafafa}.B .k{padding:4px 12px;display:flex;gap:8px;align-items:center}.B .k.on{background:#0a84ff;color:#fff}
+.B .con{background:#1c1c1e;color:#e5e5ea;padding:8px 14px;height:90px}.B .g{color:#30d158}
+.B .menu{background:#f6f6f6ee;border:1px solid #c7c7cc;box-shadow:0 10px 30px #0003}.B .menu div:hover{background:#0a84ff;color:#fff}
+/* ---------- C: mid-tone dark, colorful ---------- */
+.C{background:#2a2c3e;color:#e6e8f5}.C .bar{background:linear-gradient(90deg,#4f46e5,#7c3aed 55%,#db2777);color:#fff}
+.C .src{width:200px;background:#232536}.C .lbl{color:#8b90b5}
+.C .it{padding:7px 12px;margin:1px 8px;border-radius:8px;display:flex;gap:9px;align-items:center;color:#c7cbe8}.C .it.on{background:#3b3f63;color:#fff}
+.C .dot{width:9px;height:9px;border-radius:50%;background:#34d399}
+.C .keys{width:280px;background:#2f3248;border-right:1px solid #3b3f63}.C .in{margin:10px 12px 6px;padding:7px 10px;border-radius:8px;background:#232536;color:#8b90b5}
+.C .db{margin:0 12px 6px;padding:7px 10px;border-radius:8px;background:#3b3f63;display:flex;justify-content:space-between}
+.C .k{padding:5px 12px;display:flex;gap:8px;align-items:center}.C .k.on{background:#4a4f7a}
+.C .main{background:#2a2c3e;flex:1}.C .tabs{display:flex;background:#232536}.C .tab{padding:9px 14px;color:#8b90b5}.C .tab.on{background:#2a2c3e;color:#fff;box-shadow:inset 0 -2px #f472b6}
+.C .btn{background:#3b3f63;color:#e6e8f5}.C .btn.p{background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff}.C .btn.d{background:#4a2a3a;color:#fb7185}
+.C table{width:100%;border-collapse:collapse}.C td{padding:8px 14px;border-bottom:1px solid #3b3f63}.C td:first-child{width:180px;color:#a5aad6}
+.C .insp{width:180px;background:#232536}.C .insp div.m{padding:9px 14px;border-bottom:1px solid #35384f}.C .insp small{display:block;color:#8b90b5}
+.C .con{background:#1d1f2e;padding:8px 14px;height:90px}.C .g{color:#a78bfa}
+.C .menu{background:#2f3248;border:1px solid #4a4f7a;box-shadow:0 10px 30px #0006}.C .menu div:hover{background:#4a4f7a}
+/* type badge colors per theme */
+.lt .string{background:#e0f2fe;color:#0369a1}.lt .hash{background:#ede9fe;color:#6d28d9}.lt .list{background:#fef3c7;color:#b45309}.lt .set{background:#ccfbf1;color:#0f766e}.lt .zset{background:#fce7f3;color:#be185d}
+.dk .string{background:#0c4a6e;color:#7dd3fc}.dk .hash{background:#4c1d95;color:#c4b5fd}.dk .list{background:#78350f;color:#fcd34d}.dk .set{background:#134e4a;color:#5eead4}.dk .zset{background:#831843;color:#f9a8d4}
+</style></head><body>
+<h1>Redis Manager — 3 UI redesigns</h1>
+<p class="s">Brighter and more polished than the current dark-navy look. All three keep the same features: connections, database switcher with key counts, key tree, key tabs, value table, inspector, console, <b>+ Key</b>, right-click menu. Pick one (or mix).</p>
+
+<h2>A — Light &amp; clean <small>white workspace, soft grey panels, violet-blue accent from the app icon, colored type badges</small></h2>
+<div class="win A lt">
+ <div class="bar"><span class="dots"><i></i><i></i><i></i></span><b>Redis Manager</b></div>
+ <div class="body">
+  <div class="col src"><div class="pad lbl">Connections</div>
+   <div class="it on"><i class="dot"></i>local<span class="sp"></span><small>16 db</small></div>
+   <div class="it"><i class="dot"></i>staging</div><div class="it"><i class="dot off"></i>cluster-dev</div>
+   <div class="it" style="color:#6366f1">+ Add connection</div></div>
+  <div class="col keys">
+   <div class="row" style="padding:10px 12px 0"><span class="btn p">+ Key</span><span class="sp"></span><span class="m" style="color:#94a3b8">⟳</span></div>
+   <div class="in">Search keys…</div>
+   <div class="db"><b>db14</b><span>5 keys · 16 databases ▾</span></div>
+   <div class="k mono"><span style="width:10px">▾</span>user <small style="color:#94a3b8;margin-left:auto">2</small></div>
+   <div class="k mono on" style="padding-left:30px"><span class="b hash">hash</span>1001</div>
+   <div class="k mono" style="padding-left:30px"><span class="b hash">hash</span>1002</div>
+   <div class="k mono"><span style="width:10px">▸</span>session <small style="color:#94a3b8;margin-left:auto">1</small></div>
+   <div class="k mono"><span class="b zset">zset</span>leaderboard</div>
+   <div class="k mono"><span class="b list">list</span>queue:emails</div></div>
+  <div class="col" style="flex:1"><div class="tabs mono"><div class="tab on">user:1001 ✕</div><div class="tab">queue:emails ✕</div></div>
+   <div class="row pad" style="border-bottom:1px solid #e2e8f0"><span class="b hash">hash</span><b class="mono" style="font-size:14px">user:1001</b><span class="sp"></span><span class="btn">Rename</span><span class="btn">TTL</span><span class="btn p">Add / edit</span><span class="btn d">Delete</span></div>
+   <table class="mono"><tr><td>name</td><td>Alice</td></tr><tr><td>email</td><td>alice@example.com</td></tr><tr><td>plan</td><td>pro</td></tr></table></div>
+  <div class="col insp"><div class="pad lbl">Inspector</div><div class="m">Type<small>hash</small></div><div class="m">TTL<small>no expiry</small></div><div class="m">Items<small>3</small></div></div>
+ </div>
+ <div class="con mono"><span style="color:#94a3b8">Console · created user:1001 · 5 keys</span><div class="g">127.0.0.1:6379&gt; PING</div>PONG</div>
+ <div class="menu mono" style="left:360px;top:200px"><div>Edit / add value</div><div>Rename</div><div>Set TTL</div><div style="color:#dc2626">Delete…</div></div>
+</div>
+
+<h2>B — Native macOS <small>Finder-like source list, blue selection, zebra table, dark console strip like Terminal</small></h2>
+<div class="win B lt">
+ <div class="bar"><span class="dots"><i></i><i></i><i></i></span><b style="margin:auto">Redis Manager — local · db14</b></div>
+ <div class="body">
+  <div class="col src"><div class="pad lbl">Connections</div>
+   <div class="it on">🟢 local</div><div class="it">🟢 staging</div><div class="it">⚪ cluster-dev</div>
+   <div class="pad lbl" style="margin-top:8px">Databases</div>
+   <div class="it mono">db0<span class="sp"></span><small>1</small></div><div class="it mono">db3<span class="sp"></span><small>1</small></div><div class="it mono">db14<span class="sp"></span><small>5</small></div><div class="it mono">db15<span class="sp"></span><small>28</small></div></div>
+  <div class="col tree"><div class="tool"><span class="in">🔍 Search</span><span class="btn p">+ Key</span></div>
+   <div class="k mono"><span>▾</span>user</div><div class="k mono on" style="padding-left:28px"><span class="b hash" style="background:#fff3;color:#fff">hash</span>1001</div><div class="k mono" style="padding-left:28px"><span class="b hash">hash</span>1002</div>
+   <div class="k mono"><span>▸</span>session</div><div class="k mono"><span class="b zset">zset</span>leaderboard</div></div>
+  <div class="col main"><div class="tool"><span class="b hash">hash</span><b class="mono">user:1001</b><span class="sp"></span><span class="btn">Rename</span><span class="btn">TTL</span><span class="btn p">Add / edit</span><span class="btn d">Delete</span></div>
+   <table class="mono"><tr><th>Field</th><th>Value</th></tr><tr><td>name</td><td>Alice</td></tr><tr><td>email</td><td>alice@example.com</td></tr><tr><td>plan</td><td>pro</td></tr><tr><td>seen</td><td>2026-12-17</td></tr></table></div>
+ </div>
+ <div class="con mono"><span style="color:#8e8e93">Console</span><div class="g">127.0.0.1:6379&gt; HGETALL user:1001</div>1) "name" 2) "Alice"</div>
+</div>
+
+<h2>C — Mid-tone dark, colorful <small>soft indigo-grey instead of near-black, gradient title bar, violet / pink accents</small></h2>
+<div class="win C dk">
+ <div class="bar"><span class="dots"><i></i><i></i><i></i></span><b>Redis Manager</b></div>
+ <div class="body">
+  <div class="col src"><div class="pad lbl">Connections</div>
+   <div class="it on"><i class="dot"></i>local</div><div class="it"><i class="dot"></i>staging</div><div class="it"><i class="dot" style="background:#64748b"></i>cluster-dev</div><div class="it" style="color:#c4b5fd">+ Add connection</div></div>
+  <div class="col keys"><div class="row" style="padding:10px 12px 0"><span class="btn p">+ Key</span></div><div class="in">Search keys…</div>
+   <div class="db"><b>db14</b><span>5 keys ▾</span></div>
+   <div class="k mono"><span>▾</span>user</div><div class="k mono on" style="padding-left:28px"><span class="b hash">hash</span>1001</div><div class="k mono" style="padding-left:28px"><span class="b hash">hash</span>1002</div>
+   <div class="k mono"><span>▸</span>session</div><div class="k mono"><span class="b zset">zset</span>leaderboard</div></div>
+  <div class="col main"><div class="tabs mono"><div class="tab on">user:1001 ✕</div><div class="tab">queue:emails ✕</div></div>
+   <div class="row pad" style="border-bottom:1px solid #3b3f63"><span class="b hash">hash</span><b class="mono" style="font-size:14px">user:1001</b><span class="sp"></span><span class="btn">Rename</span><span class="btn">TTL</span><span class="btn p">Add / edit</span><span class="btn d">Delete</span></div>
+   <table class="mono"><tr><td>name</td><td>Alice</td></tr><tr><td>email</td><td>alice@example.com</td></tr><tr><td>plan</td><td>pro</td></tr></table></div>
+  <div class="col insp"><div class="pad lbl">Inspector</div><div class="m">Type<small>hash</small></div><div class="m">TTL<small>no expiry</small></div><div class="m">Items<small>3</small></div></div>
+ </div>
+ <div class="con mono"><span style="color:#8b90b5">Console · 5 keys</span><div class="g">127.0.0.1:6379&gt; PING</div>PONG</div>
+</div>
+</body></html>

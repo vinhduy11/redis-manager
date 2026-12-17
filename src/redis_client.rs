@@ -28,6 +28,8 @@ pub fn connect(url: &str) -> redis::RedisResult<Connection> {
 }
 
 const MAX_CELL: usize = 2048;
+/// RedisJSON documents bigger than this (MEMORY USAGE) are not fetched.
+const MAX_JSON_BYTES: i64 = 256 * 1024;
 pub const CLIPPED: &str = "… (clipped)";
 
 /// Shortens one displayed cell so 200 huge values cannot freeze the UI.
@@ -69,6 +71,38 @@ pub fn scan(con: &mut Connection, pattern: &str) -> redis::RedisResult<(Vec<Stri
     Ok((out, partial))
 }
 
+/// `(db index, key count)` from `INFO keyspace` text (`db0:keys=3,expires=0,avg_ttl=0`).
+pub fn parse_keyspace(info: &str) -> Vec<(u32, usize)> {
+    info.lines()
+        .filter_map(|l| {
+            let (db, rest) = l.trim().strip_prefix("db")?.split_once(':')?;
+            let keys = rest.split(',').find_map(|kv| kv.strip_prefix("keys="))?;
+            Some((db.parse().ok()?, keys.parse().ok()?))
+        })
+        .collect()
+}
+
+/// Every database of the server with its key count (empty ones count 0). The number of databases comes
+/// from `CONFIG GET databases`; when that is not allowed, it is the highest used index + 1 (at least 1).
+pub fn databases(con: &mut Connection) -> redis::RedisResult<Vec<(u32, usize)>> {
+    let info: String = cmd("INFO").arg("keyspace").query(con)?;
+    let used = parse_keyspace(&info);
+    let total = cmd("CONFIG")
+        .arg("GET")
+        .arg("databases")
+        .query::<Vec<String>>(con)
+        .ok()
+        .and_then(|v| v.get(1).and_then(|n| n.parse::<u32>().ok()))
+        .unwrap_or_else(|| used.iter().map(|d| d.0 + 1).max().unwrap_or(1));
+    Ok((0..total).map(|i| (i, used.iter().find(|d| d.0 == i).map_or(0, |d| d.1))).collect())
+}
+
+/// The database a URL selects (`redis://host/3` → 3, default 0).
+pub fn url_db(url: &str) -> u32 {
+    use redis::IntoConnectionInfo;
+    url.into_connection_info().map_or(0, |i| i.redis.db.max(0) as u32)
+}
+
 /// TYPE for each key in one pipelined round trip per chunk.
 pub fn kinds(con: &mut Connection, keys: &[String]) -> redis::RedisResult<Vec<String>> {
     let mut out = Vec::with_capacity(keys.len());
@@ -84,6 +118,7 @@ pub fn kinds(con: &mut Connection, keys: &[String]) -> redis::RedisResult<Vec<St
 
 pub fn key_info(con: &mut Connection, key: &str) -> redis::RedisResult<KeyInfo> {
     let kind: String = cmd("TYPE").arg(key).query(con)?;
+    let kind = if kind == "ReJSON-RL" { "json".to_string() } else { kind };
     let ttl: i64 = cmd("TTL").arg(key).query(con)?;
     let n = MAX_ITEMS as i64 - 1;
     let pairs = |flat: Vec<Vec<u8>>| -> Vec<(String, String)> {
@@ -113,6 +148,15 @@ pub fn key_info(con: &mut Connection, key: &str) -> redis::RedisResult<KeyInfo> 
                 cmd("ZRANGE").arg(key).arg(0).arg(n).arg("WITHSCORES").query(con)?;
             pairs(flat)
         }
+        "json" => {
+            let size: i64 = cmd("MEMORY").arg("USAGE").arg(key).query(con).unwrap_or(0);
+            if size > MAX_JSON_BYTES {
+                vec![("value".into(), format!("(too large to display: {size} bytes)"))]
+            } else {
+                let text: String = cmd("JSON.GET").arg(key).query(con)?;
+                vec![("$".into(), crate::commands::pretty_json(&text))]
+            }
+        }
         "stream" => {
             let v: Vec<(String, Vec<Vec<u8>>)> =
                 cmd("XRANGE").arg(key).arg("-").arg("+").arg("COUNT").arg(MAX_ITEMS).query(con)?;
@@ -135,13 +179,34 @@ pub fn key_info(con: &mut Connection, key: &str) -> redis::RedisResult<KeyInfo> 
         Some(c) => cmd(c).arg(key).query(con)?,
         None => 0,
     };
-    let rows = rows.into_iter().map(|(a, b)| (clip(a), clip(b))).collect();
+    let json = kind == "json";
+    let total = if json {
+        rows.first()
+            .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.1).ok())
+            .map_or(0, |v| match v {
+                serde_json::Value::Object(m) => m.len() as i64,
+                serde_json::Value::Array(a) => a.len() as i64,
+                _ => 1,
+            })
+    } else {
+        total
+    };
+    let rows: Vec<(String, String)> = rows.into_iter().map(|(a, b)| if json { (a, b) } else { (clip(a), clip(b)) }).collect();
     Ok(KeyInfo { kind, ttl: (ttl >= 0).then_some(ttl), rows, total })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyspace_lines_are_parsed() {
+        let info = "# Keyspace\r\ndb0:keys=12,expires=3,avg_ttl=0\r\ndb5:keys=1,expires=0,avg_ttl=0\r\n";
+        assert_eq!(parse_keyspace(info), [(0, 12), (5, 1)]);
+        assert!(parse_keyspace("# Keyspace\r\n").is_empty());
+        assert_eq!(url_db("redis://h:6379/3"), 3);
+        assert_eq!(url_db("redis://h:6379"), 0);
+    }
 
     #[test]
     fn clip_shortens_on_a_char_boundary() {
@@ -160,6 +225,16 @@ mod tests {
         for k in keys.iter().take(50) {
             key_info(&mut con, k).unwrap_or_else(|e| panic!("{k}: {e}"));
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn databases_are_listed_with_counts() {
+        let mut con = connect(&url()).unwrap();
+        let dbs = databases(&mut con).unwrap();
+        assert!(!dbs.is_empty() && dbs[0].0 == 0, "{dbs:?}");
+        assert!(dbs.windows(2).all(|w| w[1].0 == w[0].0 + 1), "indexes are consecutive: {dbs:?}");
+        eprintln!("databases: {dbs:?}");
     }
 
     #[test]
@@ -223,7 +298,7 @@ mod tests {
 
         // SCAN finds only our keys with the pattern
         let (found, partial) = scan(&mut con, &format!("{p}*")).unwrap();
-        assert!(!partial && found.len() == 7, "{found:?}");
+        assert!(!partial && found.len() == 7, "{found:?}");  // before the new-key part below
 
         // console path
         assert_eq!(run(&mut con, vec!["PING".into()]), "PONG");
@@ -231,6 +306,31 @@ mod tests {
         assert!(run(&mut con, vec!["EVAL".into(), "return 1".into(), "0".into()]).starts_with("(blocked)"));
         assert!(run(&mut con, vec!["NOPE".into()]).starts_with("(error)"));
         assert_eq!(run(&mut con, vec!["HGET".into(), k("h"), "field".into()]), "\"one some value\"");
+
+        // New key prompt: every type can be created, and an existing key is detected
+        for (kind, a, b) in [("string", "hello world", ""), ("hash", "f", "v"), ("list", "item", ""), ("set", "m", ""), ("zset", "m", "1.5"), ("stream", "f", "v")] {
+            let key = format!("{p}new-{kind}");
+            let args = crate::commands::new_key_command(kind, &key, a, b).unwrap();
+            assert_eq!(run(&mut con, vec!["EXISTS".into(), key.clone()]), "(integer) 0", "{key} must not exist yet");
+            let out = run(&mut con, args);
+            assert!(!out.starts_with("(error)"), "{kind}: {out}");
+            run(&mut con, vec!["EXPIRE".into(), key.clone(), "120".into()]); // what the form does for a TTL
+            assert_eq!(key_info(&mut con, &key).unwrap().kind, kind);
+            assert!(key_info(&mut con, &key).unwrap().ttl.is_some_and(|t| t > 0 && t <= 120));
+            assert_eq!(run(&mut con, vec!["EXISTS".into(), key]), "(integer) 1");
+        }
+
+        // JSON: works with RedisJSON, and says so clearly when the module is missing
+        let jk = k("json");
+        let args = crate::commands::new_key_command("json", &jk, r#"{"a":[1,2],"b":"x"}"#, "").unwrap();
+        let out = run(&mut con, args);
+        assert!(out == "OK" || out.starts_with("(error) the RedisJSON module is not available"), "{out}");
+        if out == "OK" {
+            run(&mut con, vec!["EXPIRE".into(), jk.clone(), "120".into()]);
+            let info = key_info(&mut con, &jk).unwrap();
+            assert_eq!((info.kind.as_str(), info.total), ("json", 2));
+            assert!(info.rows[0].1.contains("\"a\": ["));
+        }
 
         // whole-collection reads of a huge key are refused, small ones work
         let big = k("bighash");
@@ -246,7 +346,8 @@ mod tests {
         run(&mut con, vec!["UNLINK".into(), big]);
 
         // cleanup (own keys only)
-        for key in found {
+        let (leftover, _) = scan(&mut con, &format!("{p}*")).unwrap();
+        for key in leftover {
             run(&mut con, vec!["UNLINK".into(), key]);
         }
         assert!(scan(&mut con, &format!("{p}*")).unwrap().0.is_empty());

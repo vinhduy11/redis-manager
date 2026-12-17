@@ -4298,11 +4298,12 @@ dependencies = [
 
 [[package]]
 name = "redis-manager"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "gpui",
  "keyring",
  "redis",
+ "serde_json",
  "winresource",
 ]
 

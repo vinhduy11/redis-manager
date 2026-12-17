@@ -1,12 +1,13 @@
 [package]
 name = "redis-manager"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
 gpui = "0.2"
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 redis = "0.27"
+serde_json = "1"
 
 [patch.crates-io]
 # xattr 0.2.3 needs libc::ENOATTR, which libc dropped on Linux (see vendor/xattr/src/sys/mod.rs)

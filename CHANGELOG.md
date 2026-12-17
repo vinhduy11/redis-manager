@@ -2,7 +2,23 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+### Changed
+- New look: layout "B" (source list with connections and databases, key tree, tabs and value table, console strip) in a light theme with the violet-blue accent of the app icon; databases are listed with their key counts and selectable.
+- Version 0.2.0 raises the minor version because of the new look and the new features below.
+
+### Added
+- TTL inputs (New key dialog and Set TTL) accept digits and `-` only, typed or pasted; empty or `-1` means no expiry, and a red message shows when the value is not valid (for example `0` or `-2`).
+- Console (light, same surface as the rest of the UI): scrolling output that follows the newest line, an inline prompt (`host db ›`), command history with ↑/↓, Clear (also Ctrl+L / Cmd+K), a draggable resize handle on its top edge, Hide (or Cmd/Ctrl+J), and colored replies (errors red, integers blue, strings green, nil grey).
+- RedisJSON (`json`) keys: shown as indented JSON, created from the New key form and edited with `JSON.SET` after validating the text; a clear message when the server has no RedisJSON module.
+- Right-click menus for connections (edit, remove) and keys (edit, rename, TTL, delete); `+ Key` to create a key of any type.
+- Databases: every database of the server is listed with its key count and can be selected.
+- New key dialog: choose the data type, key name, value inputs and an optional TTL.
+
 ## [0.1.2] - 2026-12-17
+### Added
+- App icon (gradient squircle with a white key): `.icns` in the macOS bundle, `.ico` embedded in the Windows `.exe`, `redis-manager.png` in the Linux archive.
+
 ### Changed
 - Review hardening: strings read with `GETRANGE` (64 KB cap) and real sizes from `*LEN`; `SCAN` stops after 200 rounds and reports partial; console output capped and rescans only after writes; blocked scripting, admin and blocking commands; `RENAMENX`; TTL `0` refused; new connections are checked before they are saved.
 - Connection passwords are stored in the OS keychain, never in `connections.txt`.
@@ -19,9 +35,8 @@
 - Each displayed cell is clipped to 2 KB; clipped values are not editable. Save/load of connections is tested end to end against the real keychain (`REDIS_MANAGER_CONNECTIONS` overrides the file path).
 - Second review: lossless-edit guard, masked password while typing a connection URL, `AUTH`/`SELECT`/`CLIENT`/`XREAD*` and other commands refused, duplicate `SCAN` keys removed, save errors on connection removal shown.
 
+## [0.1.0] - 2026-12-16
 ### Added
-- App icon (gradient squircle with a white key): `.icns` in the macOS bundle, `.ico` embedded in the Windows `.exe`, `redis-manager.png` in the Linux archive.
-
 - Search, add/edit, rename, TTL, confirmed delete, console and multiple saved connections.
 - CLAUDE.md and docs/claude reference files; README rewritten.
 - Live Redis data (read-only) replaces mock data; `REDIS_URL` env var.

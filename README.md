@@ -25,10 +25,15 @@ Redis Manager is a native desktop app written in Rust with [GPUI](https://www.gp
 
 - **Connections**: many Redis servers as tabs; add with `+` (the app connects first and saves only if that works), remove with `✕`. URLs are saved in `~/.config/redis-manager/connections.txt` and passwords in the OS keychain. With nothing saved, the app uses `REDIS_URL` (default `redis://127.0.0.1:6379`).
 - **Key tree**: keys are grouped into folders on `:` with a key count per folder, a colored type badge (string, hash, list, set, zset, stream), and a search box (plain text means "contains", glob characters are used as typed). Listing uses `SCAN`, never `KEYS`, and stops at 2000 keys.
+- **JSON type**: RedisJSON keys (`json` badge) are shown as indented JSON and can be created and edited (the text is validated first). It needs a server with the RedisJSON module (Redis Stack); on a plain Redis the app says so.
 - **Tabbed values**: open several keys at once. Each read is bounded (200 items), so a huge key cannot freeze the app. An inspector shows type, TTL and item count.
 - **Edit**: click a row or press **Add / edit** to set a string, `HSET`, `RPUSH`, `SADD`, `ZADD` or `XADD`; **Rename**, **TTL** (empty = no expiry) and **Delete** (asks to confirm, uses `UNLINK`).
-- **Console**: run any Redis command with quoting (`SET k "a b"`). `KEYS`, `FLUSHDB` and `FLUSHALL` are refused.
-- **Dark, dense theme** from the design system in [`design-system/redis-manager/MASTER.md`](design-system/redis-manager/MASTER.md).
+- **Right-click menus**: on a connection tab (Edit connection, Remove) and on a key in the tree or a key tab (Edit / add value, Rename, Set TTL, Delete with confirmation).
+- **New key**: the `+ Key` button creates a key of any type, e.g. `string mykey hello`, `hash h field value`, `zset z member 1.5`; it refuses a key that already exists.
+- **Console**: light strip with an inline prompt, ↑/↓ history, Clear, Hide (Cmd/Ctrl+J) and a drag handle to resize it; replies are colored.
+- **Console (commands)**: run any Redis command with quoting (`SET k "a b"`). `KEYS`, `FLUSHDB` and `FLUSHALL` are refused.
+- **Databases**: every database of the server is listed with its key count; click one to switch.
+- **Light theme** with a violet-blue accent and a console strip (mockup: [`docs/artifact/2026-12-17-ui-redesign.html`](docs/artifact/2026-12-17-ui-redesign.html)).
 
 ## Security
 

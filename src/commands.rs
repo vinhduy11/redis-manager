@@ -93,6 +93,7 @@ pub fn action_args(action: Action, kind: &str, key: &str, input: &str) -> Result
             "string" => Ok(v(&["SET", key, raw, "KEEPTTL"])),
             "list" => Ok(v(&["RPUSH", key, input])),
             "set" => Ok(v(&["SADD", key, input])),
+            "json" => Ok(v(&["JSON.SET", key, "$", &compact_json(raw)?])),
             "hash" | "stream" => {
                 // the value keeps its own spaces: only the separator after the field is dropped
                 let (f, val) = raw.trim_start().split_once(char::is_whitespace).ok_or("use: field value")?;
@@ -106,6 +107,81 @@ pub fn action_args(action: Action, kind: &str, key: &str, input: &str) -> Result
             k => Err(format!("cannot add to type {k}")),
         },
     }
+}
+
+/// TTL typed in a form: empty or `-1` = no expiry (`None`), otherwise a positive number of seconds.
+pub fn parse_ttl(input: &str) -> Result<Option<u64>, String> {
+    let t = input.trim();
+    if t.is_empty() || t == "-1" {
+        return Ok(None);
+    }
+    match t.parse::<u64>() {
+        Ok(n) if n > 0 => Ok(Some(n)),
+        _ => Err("TTL: seconds greater than 0, or -1 (or empty) for no expiry".into()),
+    }
+}
+
+/// What a TTL input accepts when typing or pasting: digits and a `-` (only `-1` is valid, but the
+/// message tells the user so instead of the key being silently ignored).
+pub fn ttl_chars(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_digit() || *c == '-').collect()
+}
+
+pub const KEY_TYPES: [&str; 7] = ["string", "hash", "list", "set", "zset", "stream", "json"];
+
+/// What the two value inputs of the New key form mean for a type: (label of `a`, label of `b` if used).
+pub fn key_form_labels(kind: &str) -> (&'static str, Option<&'static str>) {
+    match kind {
+        "string" => ("Value", None),
+        "hash" | "stream" => ("Field", Some("Value")),
+        "list" => ("Item", None),
+        "set" => ("Member", None),
+        "zset" => ("Member", Some("Score")),
+        "json" => ("JSON", None),
+        _ => ("Value", None),
+    }
+}
+
+/// Validates JSON text and returns it compact (what `JSON.SET` receives).
+pub fn compact_json(text: &str) -> Result<String, String> {
+    serde_json::from_str::<serde_json::Value>(text.trim())
+        .map(|v| v.to_string())
+        .map_err(|e| format!("not valid JSON: {e}"))
+}
+
+/// Indented JSON for display; text that is not JSON is returned unchanged.
+pub fn pretty_json(text: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(text)
+        .and_then(|v| serde_json::to_string_pretty(&v))
+        .unwrap_or_else(|_| text.to_string())
+}
+
+/// Command that creates a key of `kind` from the New key form (`a`, `b` = the value inputs).
+pub fn new_key_command(kind: &str, key: &str, a: &str, b: &str) -> Result<Vec<String>, String> {
+    if key.trim().is_empty() {
+        return Err("enter a key name".into());
+    }
+    let (la, lb) = key_form_labels(kind);
+    if a.is_empty() {
+        return Err(format!("enter the {}", la.to_lowercase()));
+    }
+    if lb.is_some() && b.is_empty() {
+        return Err(format!("enter the {}", lb.unwrap().to_lowercase()));
+    }
+    let key = key.trim();
+    Ok(match kind {
+        "string" => v(&["SET", key, a]),
+        "hash" => v(&["HSET", key, a, b]),
+        "list" => v(&["RPUSH", key, a]),
+        "set" => v(&["SADD", key, a]),
+        "zset" => {
+            b.trim().parse::<f64>().map_err(|_| "score must be a number")?;
+            v(&["ZADD", key, b.trim(), a])
+        }
+        "stream" => v(&["XADD", key, "*", a, b]),
+        "json" => v(&["JSON.SET", key, "$", &compact_json(a)?]),
+        k => return Err(format!("unknown type {k}")),
+    })
 }
 
 pub fn format_value(val: &Value, depth: usize) -> String {
@@ -194,6 +270,9 @@ pub fn exec(con: &mut Connection, args: &[String]) -> String {
     c.arg(&args[1..]);
     match c.query::<Value>(con) {
         Ok(val) => format_value(&val, 0),
+        Err(e) if name.to_ascii_uppercase().starts_with("JSON.") && e.to_string().contains("unknown command") => {
+            "(error) the RedisJSON module is not available on this server (use Redis Stack or load the module)".into()
+        }
         Err(e) => format!("(error) {e}"),
     }
 }
@@ -232,6 +311,48 @@ mod tests {
         assert_eq!(action_args(Rename, "string", "k", "n").unwrap(), ["RENAMENX", "k", "n"]);
         assert!(action_args(Add, "zset", "k", "m notnum").is_err());
         assert!(action_args(Rename, "string", "k", "").is_err());
+    }
+
+    #[test]
+    fn json_keys() {
+        assert_eq!(new_key_command("json", "j", r#" { "a" : [1, 2] } "#, "").unwrap(), ["JSON.SET", "j", "$", r#"{"a":[1,2]}"#]);
+        assert!(new_key_command("json", "j", "{oops", "").is_err());
+        assert_eq!(action_args(Action::Add, "json", "j", r#"{"a": 1}"#).unwrap(), ["JSON.SET", "j", "$", r#"{"a":1}"#]);
+        assert!(action_args(Action::Add, "json", "j", "nope").is_err());
+        assert_eq!(compact_json("[1, 2]").unwrap(), "[1,2]");
+        assert!(pretty_json(r#"{"a":[1,2]}"#).contains("\n  \"a\": ["));
+        assert_eq!(pretty_json("not json"), "not json");
+    }
+
+    #[test]
+    fn ttl_inputs_keep_digits_and_minus() {
+        assert_eq!(ttl_chars("12a3 -4.5"), "123-45");
+        assert_eq!(ttl_chars("abc"), "");
+        assert_eq!(ttl_chars("-1"), "-1");
+    }
+
+    #[test]
+    fn ttl_input() {
+        assert_eq!(parse_ttl("").unwrap(), None);
+        assert_eq!(parse_ttl("-1").unwrap(), None, "-1 means no expiry, like Redis TTL");
+        assert!(parse_ttl("-2").is_err() && parse_ttl("1-").is_err() && parse_ttl("--1").is_err());
+        assert_eq!(parse_ttl(" 60 ").unwrap(), Some(60));
+        assert!(parse_ttl("0").is_err() && parse_ttl("-5").is_err() && parse_ttl("1h").is_err());
+    }
+
+    #[test]
+    fn new_key_commands() {
+        assert_eq!(new_key_command("string", "k", "hello world", "").unwrap(), ["SET", "k", "hello world"]);
+        assert_eq!(new_key_command("hash", " h ", "f", "v v").unwrap(), ["HSET", "h", "f", "v v"]);
+        assert_eq!(new_key_command("zset", "z", "alice smith", "4.5").unwrap(), ["ZADD", "z", "4.5", "alice smith"]);
+        assert_eq!(new_key_command("stream", "x", "f", "v").unwrap(), ["XADD", "x", "*", "f", "v"]);
+        assert_eq!(new_key_command("list", "l", "i", "").unwrap(), ["RPUSH", "l", "i"]);
+        assert_eq!(new_key_command("set", "s", "m", "").unwrap(), ["SADD", "s", "m"]);
+        assert!(new_key_command("zset", "z", "alice", "high").is_err());
+        assert!(new_key_command("hash", "h", "f", "").is_err(), "hash needs a value");
+        assert!(new_key_command("string", "", "v", "").is_err(), "key name is required");
+        assert!(new_key_command("string", "k", "", "").is_err());
+        assert!(new_key_command("blob", "k", "v", "").is_err());
     }
 
     #[test]
