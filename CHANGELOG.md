@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.3.0] - 2026-12-17
 ### Added
 - Slow Query page (`SLOWLOG GET`, with Reload and Reset), opened from the connection menu.
 - Memory Analysis page: memory by type and by key prefix and the 50 biggest keys (`MEMORY USAGE` of the loaded keys).
