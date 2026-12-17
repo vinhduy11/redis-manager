@@ -7,6 +7,7 @@
 - CI: Intel macOS runner is `macos-15-intel`, arm64 is `macos-15` (`macos-13` and `macos-14` are gone); vendored `xattr` patch (libc no longer has `ENOATTR` on Linux) so the Linux build works; branch names with `/` no longer break artifact names. All four targets build on CI.
 
 ### Fixed
+- The password part of a connection URL is hidden while typing, before the `@` is entered, unless it is all digits (which looks like a port).
 - Fourth review: the new-connection URL is masked in the value pane as well (it was visible while a key was open); hash/zset values with binary data are not editable; `LIMIT`/`COUNT` must be a small number; `SUNION`, `SINTER`, `SDIFF`, `ZUNION`, `ZINTER`, `SORT_RO` refused; `SCAN`-family `COUNT` and `SRANDMEMBER`/`HRANDFIELD` counts bounded.
 - A window that cannot be opened (no display) now exits with a clear message instead of a panic; Linux runtime libraries documented.
 - Third review: errors of write actions stay visible (status is set after the reloads), hash edit keeps the value's spaces and refuses empty or clipped fields, console guards ZRANGE/XRANGE families and refuses `SORT`, `MULTI`, `WATCH`, `RESET`, URLs with `@` after the host are split correctly.

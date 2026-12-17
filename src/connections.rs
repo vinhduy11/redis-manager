@@ -117,7 +117,18 @@ pub fn mask(url: &str) -> String {
             let head = if head.ends_with('@') { format!("{}:{}@", head.trim_end_matches('@'), "•".repeat(pw.chars().count())) } else { format!("{head}:{}@", "•".repeat(pw.chars().count())) };
             format!("{head}{host}")
         }
-        (s, None) => s,
+        (s, None) => {
+            // Still typing, no `@` yet: `user:pass` looks like `host:port`, so only a non-numeric
+            // part after the last `:` is treated as a password and hidden.
+            let Some((scheme, rest)) = s.split_once("://") else { return s };
+            let (auth, tail) = authority(rest);
+            match auth.rsplit_once(':') {
+                Some((head, seg)) if !auth.contains('@') && seg.chars().any(|c| !c.is_ascii_digit()) => {
+                    format!("{scheme}://{head}:{}{tail}", "•".repeat(seg.chars().count()))
+                }
+                _ => s,
+            }
+        }
     }
 }
 
@@ -148,6 +159,9 @@ mod tests {
         assert_eq!(mask("redis://user:abc@host:6379"), "redis://user:•••@host:6379");
         assert_eq!(mask("redis://:abc@host:6379"), "redis://:•••@host:6379");
         assert_eq!(mask("redis://host:6379"), "redis://host:6379");
+        assert_eq!(mask("redis://user:pa"), "redis://user:••");
+        assert_eq!(mask("redis://user:12"), "redis://user:12", "digits look like a port until `@` is typed");
+        assert_eq!(mask("redis://localhost"), "redis://localhost");
     }
 
     #[test]
