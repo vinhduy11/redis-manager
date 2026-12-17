@@ -17,10 +17,12 @@ use std::collections::{HashMap, HashSet};
 use text_edit::Edit;
 use theme::*;
 
+/// Height of one line of text in an input (used to map a click to a line).
+const LINE_H: f32 = 18.0;
 const MAX_CONSOLE_LINES: usize = 500;
 const MAX_HISTORY: usize = 100;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Focus {
     None,
     Search,
@@ -195,6 +197,9 @@ struct Root {
     /// Height of the console body in px (drag the handle above it to resize) and the active drag (start y, start height).
     console_h: f32,
     drag: Option<(f32, f32)>,
+    /// Where each text field was last painted, and the field whose text is being selected with the mouse.
+    field_bounds: std::rc::Rc<std::cell::RefCell<HashMap<Focus, Bounds<Pixels>>>>,
+    drag_sel: Option<Focus>,
     prompt: Option<(PromptKind, String)>,
     confirm_delete: bool,
     focus: Focus,
@@ -202,6 +207,10 @@ struct Root {
     newkey: Option<NewKeyForm>,
     /// Caret (char index) in the focused field; `None` = at the end. Reset whenever the focus changes.
     caret: Option<usize>,
+    /// The other end of the selection in the focused field (`None` = nothing selected).
+    anchor: Option<usize>,
+    /// Shift is held: the next caret move extends the selection.
+    extend: bool,
     /// Every database of the server with its key count, and the selected one.
     dbs: Vec<(u32, usize)>,
     db: u32,
@@ -265,7 +274,7 @@ fn format_bytes(n: i64) -> String {
 
 /// A text field drawn as a box. When focused, a thin caret bar is drawn at `caret` (a char index,
 /// `None` = end). The bar is a 1.5 px element, not a character, so the text does not shift when it moves.
-fn field(text: &str, placeholder: &str, focused: bool, caret: Option<usize>) -> Div {
+fn field(text: &str, placeholder: &str, focused: bool, cur: Cursor) -> Div {
     let empty = text.is_empty();
     let base = div()
         .px_2()
@@ -280,28 +289,57 @@ fn field(text: &str, placeholder: &str, focused: bool, caret: Option<usize>) -> 
     if !focused {
         return base.child(if empty { placeholder.to_string() } else { text.to_string() });
     }
-    let at = caret.unwrap_or(usize::MAX).min(text.chars().count());
-    let b = text.char_indices().nth(at).map_or(text.len(), |x| x.0);
-    let caret_line = text[..b].matches('\n').count();
-    let col = text[..b].rsplit('\n').next().map_or(0, |l| l.chars().count());
-    let lines = text.split('\n').enumerate().map(|(i, line)| {
-        let row = div().min_h(px(16.));
-        if i != caret_line {
-            return row.child(line.to_string());
-        }
-        let cb = line.char_indices().nth(col).map_or(line.len(), |x| x.0);
-        let (l, r) = line.split_at(cb);
-        let mut row = row.flex().flex_wrap().items_center();
-        if !l.is_empty() {
-            row = row.child(l.to_string());
-        }
-        row = row.child(div().w(px(1.5)).h(px(15.)).bg(rgb(ACCENT)));
-        if !r.is_empty() {
-            row = row.child(r.to_string());
-        }
-        row
-    });
-    base.children(lines.collect::<Vec<_>>())
+    let len = text.chars().count();
+    let at = cur.caret.unwrap_or(usize::MAX).min(len);
+    let sel = cur.anchor.map(|a| a.min(len)).filter(|a| *a != at).map(|a| (a.min(at), a.max(at)));
+    let chars: Vec<char> = text.chars().collect();
+    let seg = |a: usize, b: usize| chars[a..b].iter().collect::<String>();
+    let mut off = 0usize; // char offset of the start of the current line
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        let n = line.chars().count();
+        let row = div().min_h(px(LINE_H)).line_height(px(LINE_H));
+        lines.push(if let Some((s, e)) = sel {
+            // selected part of this line (the newline itself is not drawn)
+            let (ls, le) = (s.max(off).min(off + n), e.max(off).min(off + n));
+            if ls < le {
+                let mut r = row.flex().flex_wrap().items_center();
+                if ls > off {
+                    r = r.child(seg(off, ls));
+                }
+                r = r.child(div().bg(rgb(SEL)).text_color(rgb(SEL_FG)).child(seg(ls, le)));
+                if le < off + n {
+                    r = r.child(seg(le, off + n));
+                }
+                r
+            } else {
+                row.child(line.to_string())
+            }
+        } else if at >= off && at <= off + n {
+            // the caret is on this line
+            let col = at - off;
+            let mut r = row.flex().flex_wrap().items_center();
+            if col > 0 {
+                r = r.child(seg(off, off + col));
+            }
+            r = r.child(div().w(px(1.5)).h(px(15.)).bg(rgb(ACCENT)));
+            if col < n {
+                r = r.child(seg(off + col, off + n));
+            }
+            r
+        } else {
+            row.child(line.to_string())
+        });
+        off += n + 1;
+    }
+    base.children(lines)
+}
+
+/// Where the caret is in a field (`None` = at the end) and the other end of the selection, if any.
+#[derive(Clone, Copy, Default)]
+struct Cursor {
+    caret: Option<usize>,
+    anchor: Option<usize>,
 }
 
 impl Root {
@@ -339,12 +377,16 @@ impl Root {
             hist_pos: None,
             console_h: 200.0,
             drag: None,
+            field_bounds: Default::default(),
+            drag_sel: None,
             prompt: None,
             confirm_delete: false,
             focus: Focus::None,
             menu: None,
             newkey: None,
             caret: None,
+            anchor: None,
+            extend: false,
             dbs: vec![],
             db: 0,
             info: vec![],
@@ -533,6 +575,7 @@ impl Root {
             return;
         };
         self.hex = false;
+        self.anchor = None;
         self.ttl_edit = d.ttl.map(|t| t.to_string()).unwrap_or_default();
         self.value_edit = match (d.kind.as_str(), d.rows.first()) {
             ("string", Some((_, v))) if d.total as usize <= redis_client::MAX_BYTES && !v.contains('\u{FFFD}') => v.clone(),
@@ -989,10 +1032,10 @@ impl Root {
                         .id(id)
                         .cursor_text()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_focus(focus);
+                            this.click_focus(focus);
                             cx.notify();
                         }))
-                        .child(field(text, "", self.focus == focus, self.caret).when(tall, |d| d.min_h(px(140.)).items_start())),
+                        .child(self.ifield(focus, text, "", cx).when(tall, |d| d.min_h(px(140.)).items_start())),
                 )
         };
         // value-like inputs are big: a string, a list item, a hash or stream value
@@ -1106,6 +1149,7 @@ impl Root {
         };
         self.console_in = self.hist_pos.map(|p| self.history[p].clone()).unwrap_or_default();
         self.caret = None;
+        self.anchor = None;
     }
 
     fn clear_console(&mut self) {
@@ -1115,6 +1159,7 @@ impl Root {
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         let m = k.modifiers;
+        self.extend = m.shift;
         match k.key.as_str() {
             "enter" if m.shift && matches!(self.focus, Focus::NewKeyA | Focus::NewKeyB) => self.edit_focused(Edit::Insert("\n")),
             "enter" => match self.focus {
@@ -1144,6 +1189,18 @@ impl Root {
             "r" if m.platform || m.control => self.reload_current_db(),
             "l" if m.control => self.clear_console(),
             "k" if m.platform => self.clear_console(),
+            "a" if (m.platform || m.control) && self.focus != Focus::None => self.select_all(),
+            "c" if (m.platform || m.control) && self.focus != Focus::None => {
+                if let Some(t) = self.selected_text() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                }
+            }
+            "x" if (m.platform || m.control) && self.focus != Focus::None => {
+                if let Some(t) = self.selected_text() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                    self.edit_focused(Edit::Backspace);
+                }
+            }
             "a" if (m.platform || m.control) && self.focus == Focus::None && !self.keys.is_empty() => {
                 self.sel = self.keys.iter().cloned().collect();
                 self.confirm_bulk = false;
@@ -1224,7 +1281,9 @@ impl Root {
             Focus::KeyValue => &mut self.value_edit,
             Focus::None => return,
         };
-        let at = self.caret.unwrap_or(usize::MAX);
+        let len = buf.chars().count();
+        let at = self.caret.unwrap_or(len).min(len);
+        let sel = self.anchor.map(|a| a.min(len)).filter(|a| *a != at).map(|a| (a.min(at), a.max(at)));
         // TTL inputs drop every character except digits and `-`, typed or pasted
         let cleaned;
         let e = match e {
@@ -1237,12 +1296,155 @@ impl Root {
             }
             other => other,
         };
+        let moving = matches!(e, Edit::Left | Edit::Right | Edit::Home | Edit::End | Edit::Up | Edit::Down);
+        if moving {
+            if self.extend {
+                self.anchor.get_or_insert(at);
+            } else if let Some((s, en)) = sel {
+                // no Shift: the arrows collapse the selection to its start or end
+                self.caret = Some(if matches!(e, Edit::Left | Edit::Up | Edit::Home) { s } else { en });
+                self.anchor = None;
+                return;
+            } else {
+                self.anchor = None;
+            }
+            self.caret = Some(text_edit::apply(buf, at, e));
+            return;
+        }
+        // typing, pasting or deleting replaces the selection
+        let mut at = at;
+        if let Some((s, en)) = sel {
+            at = text_edit::delete_range(buf, s, en);
+            self.anchor = None;
+            if matches!(e, Edit::Backspace | Edit::Delete) {
+                self.caret = Some(at);
+                return;
+            }
+        }
+        self.anchor = None;
         self.caret = Some(text_edit::apply(buf, at, e));
+    }
+
+    /// Focuses a field by a click without moving the caret the mouse down already placed.
+    fn click_focus(&mut self, f: Focus) {
+        if self.focus != f {
+            self.set_focus(f);
+        }
+    }
+
+    /// A text field that reports where it is painted and reacts to the mouse (click, drag, double click).
+    fn ifield(&self, f: Focus, text: &str, placeholder: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let store = self.field_bounds.clone();
+        field(text, placeholder, self.focus == f, self.cursor())
+            .relative()
+            .id(SharedString::from(format!("field-{f:?}")))
+            .child(
+                gpui::canvas(
+                    move |b, _, _| {
+                        store.borrow_mut().insert(f, b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                this.field_mouse_down(f, ev, window);
+                cx.notify();
+            }))
+    }
+
+    /// Char index of the text of field `f` under a window position.
+    fn index_under(&self, f: Focus, pos: Point<Pixels>, window: &Window) -> Option<usize> {
+        let text = self.focused_text()?;
+        let b = *self.field_bounds.borrow().get(&f)?;
+        let ts = window.text_system();
+        let font = gpui::Font {
+            family: MONO.into(),
+            features: gpui::FontFeatures::default(),
+            fallbacks: None,
+            weight: gpui::FontWeight::NORMAL,
+            style: gpui::FontStyle::Normal,
+        };
+        let char_w = ts.advance(ts.resolve_font(&font), px(12.), 'm').map_or(7.2, |s| f32::from(s.width));
+        // the text starts after the 1 px border, the 8 px side padding and the 4 px top padding
+        let dx = f32::from(pos.x) - (f32::from(b.origin.x) + 9.0);
+        let dy = f32::from(pos.y) - (f32::from(b.origin.y) + 5.0);
+        Some(text_edit::index_at(text, dx, dy, char_w, LINE_H))
+    }
+
+    fn field_mouse_down(&mut self, f: Focus, ev: &MouseDownEvent, window: &Window) {
+        self.click_focus(f);
+        let Some(idx) = self.index_under(f, ev.position, window) else { return };
+        let Some(text) = self.focused_text().cloned() else { return };
+        match ev.click_count {
+            2 => {
+                let (a, e) = text_edit::word_at(&text, idx);
+                self.anchor = Some(a);
+                self.caret = Some(e);
+            }
+            n if n >= 3 => {
+                self.anchor = Some(0);
+                self.caret = Some(text.chars().count());
+            }
+            _ => {
+                if ev.modifiers.shift {
+                    let cur = self.caret.unwrap_or(text.chars().count());
+                    self.anchor.get_or_insert(cur);
+                } else {
+                    self.anchor = Some(idx);
+                }
+                self.caret = Some(idx);
+                self.drag_sel = Some(f);
+            }
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        Cursor { caret: self.caret, anchor: self.anchor }
+    }
+
+    /// The text of the focused field, to read the selection from.
+    fn focused_text(&self) -> Option<&String> {
+        match self.focus {
+            Focus::Search => Some(&self.search),
+            Focus::Console => Some(&self.console_in),
+            Focus::NewKeyName | Focus::NewKeyA | Focus::NewKeyB | Focus::NewKeyTtl => self.newkey.as_ref().map(|f| match self.focus {
+                Focus::NewKeyName => &f.name,
+                Focus::NewKeyA => &f.a,
+                Focus::NewKeyB => &f.b,
+                _ => &f.ttl,
+            }),
+            Focus::Prompt => self.prompt.as_ref().map(|p| &p.1),
+            Focus::Confirm => self.confirm.as_ref().map(|c| &c.typed),
+            Focus::SetDelim => Some(&self.set_delim),
+            Focus::SetMax => Some(&self.set_max),
+            Focus::KeyTtl => Some(&self.ttl_edit),
+            Focus::KeyValue => Some(&self.value_edit),
+            Focus::None => None,
+        }
+    }
+
+    fn select_all(&mut self) {
+        if let Some(len) = self.focused_text().map(|t| t.chars().count()) {
+            self.anchor = Some(0);
+            self.caret = Some(len);
+        }
+    }
+
+    /// The selected text of the focused field, if anything is selected.
+    fn selected_text(&self) -> Option<String> {
+        let t = self.focused_text()?;
+        let len = t.chars().count();
+        let at = self.caret.unwrap_or(len).min(len);
+        let a = self.anchor?.min(len);
+        (a != at).then(|| text_edit::slice(t, a, at))
     }
 
     fn set_focus(&mut self, f: Focus) {
         self.focus = f;
         self.caret = None;
+        self.anchor = None;
     }
 
     /// Disconnects without removing the entry; clicking it connects again.
@@ -1310,10 +1512,10 @@ impl Root {
                                 .id("confirm-input")
                                 .cursor_text()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_focus(Focus::Confirm);
+                                    this.click_focus(Focus::Confirm);
                                     cx.notify();
                                 }))
-                                .child(field(&c.typed, "", self.focus == Focus::Confirm, self.caret)),
+                                .child(self.ifield(Focus::Confirm, &c.typed, "", cx)),
                         )
                         .child(
                             div()
@@ -2017,10 +2219,10 @@ impl Root {
                         .w(px(260.))
                         .cursor_text()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_focus(focus);
+                            this.click_focus(focus);
                             cx.notify();
                         }))
-                        .child(field(text, "", self.focus == focus, self.caret)),
+                        .child(self.ifield(focus, text, "", cx)),
                 )
         };
         let err = settings::validate(&self.set_delim, &self.set_max).err();
@@ -2106,7 +2308,7 @@ impl Root {
                 .border_b_1()
                 .border_color(rgb(BORDER))
                 .child(div().text_size(px(11.)).text_color(rgb(FG_MUTED)).child(label))
-                .child(field(text, "", true, self.caret).flex_1())
+                .child(self.ifield(Focus::Prompt, text, "", cx).flex_1())
                 .children(matches!(pk, PromptKind::Act(Action::Ttl)).then(|| commands::parse_ttl(text).err()).flatten().map(|e| div().text_size(px(11.)).text_color(rgb(DANGER)).child(e)))
                 .child(div().text_size(px(11.)).text_color(rgb(FG_MUTED)).child("Enter = apply · Esc = cancel"))
         });
@@ -2154,7 +2356,8 @@ impl Root {
                 }))
                 .child(div().w(px(180.)).text_color(rgb(FG_MUTED)).child(f.clone()))
                 .child(div().flex_1().children(v.split('\n').map(|l| div().min_h(px(15.)).child(l.to_string())).collect::<Vec<_>>()))
-        });
+        })
+        .collect::<Vec<_>>();
         let _ = ttl; // the TTL lives in `ttl_edit` (loaded when the key is selected)
         let editor = self.has_editor();
         let size = if kind == "string" { format_bytes(total) } else { format!("{total} items") };
@@ -2178,10 +2381,10 @@ impl Root {
                             .w(px(96.))
                             .cursor_text()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_focus(Focus::KeyTtl);
+                                this.click_focus(Focus::KeyTtl);
                                 cx.notify();
                             }))
-                            .child(field(&self.ttl_edit, "-1", self.focus == Focus::KeyTtl, self.caret)),
+                            .child(self.ifield(Focus::KeyTtl, &self.ttl_edit, "-1", cx)),
                     )
                     .child(btn("ttl-apply", "✓", ACCENT).on_click(cx.listener(|this, _, _, cx| {
                         this.apply_ttl();
@@ -2285,10 +2488,10 @@ impl Root {
                         .p_3()
                         .cursor_text()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.set_focus(Focus::KeyValue);
+                            this.click_focus(Focus::KeyValue);
                             cx.notify();
                         }))
-                        .child(field(&self.value_edit, "", self.focus == Focus::KeyValue, self.caret).min_h(px(220.))),
+                        .child(self.ifield(Focus::KeyValue, &self.value_edit, "", cx).min_h(px(220.))),
                 )
                 .into_any_element()
         } else {
@@ -2459,12 +2662,12 @@ impl Render for Root {
                                 .border_t_1()
                                 .border_color(rgb(BORDER))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_focus(Focus::Console);
+                                    this.click_focus(Focus::Console);
                                     cx.notify();
                                 }))
                                 .child(div().text_color(rgb(if ok { CON_PROMPT } else { CON_ERR })).child(prompt))
                                 .child(
-                                    field(&self.console_in, if ok { "command…" } else { "(not connected)" }, focused, self.caret)
+                                    self.ifield(Focus::Console, &self.console_in, if ok { "command…" } else { "(not connected)" }, cx)
                                         .flex_1()
                                         .px_0()
                                         .py_0()
@@ -2484,7 +2687,7 @@ impl Render for Root {
                     .border_b_1()
                     .border_color(rgb(BORDER))
                     .child(div().text_size(px(11.)).text_color(rgb(FG_MUTED)).child(match pk { PromptKind::EditConnection(_) => "Edit connection URL · Enter = save · Esc = cancel", PromptKind::NameConnection(_) => "Connection name (empty = show the address) · Enter = save · Esc = cancel", PromptKind::ImportKeys => "Import keys: path of a redis-manager export (.json), ~/ works · Enter = import (keys that exist are kept) · Esc = cancel", PromptKind::ImportCmds => "Import commands: path of a text file with one Redis command per line · Enter = run · Esc = cancel", _ => "Connection URL · Enter = add · Esc = cancel" }))
-                    .child(field(&connections::mask(text), "", true, self.caret)),
+                    .child(self.ifield(Focus::Prompt, &connections::mask(text), "", cx)),
             ),
             _ => None,
         };
@@ -2509,7 +2712,17 @@ impl Render for Root {
             .relative()
             .track_focus(&self.fh)
             .on_key_down(cx.listener(|this, ev, _, cx| this.on_key(ev, cx)))
-            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
+                if let Some(f) = this.drag_sel {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        if let Some(i) = this.index_under(f, ev.position, window) {
+                            this.caret = Some(i);
+                            cx.notify();
+                        }
+                    } else {
+                        this.drag_sel = None;
+                    }
+                }
                 if let Some((y0, h0)) = this.drag {
                     if ev.pressed_button == Some(MouseButton::Left) {
                         // dragging up makes the console taller
@@ -2521,6 +2734,7 @@ impl Render for Root {
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.drag_sel = None;
                 if this.drag.take().is_some() {
                     cx.notify();
                 }
@@ -2611,10 +2825,10 @@ impl Render for Root {
                                             .id("search")
                                             .cursor_text()
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.set_focus(Focus::Search);
+                                                this.click_focus(Focus::Search);
                                                 cx.notify();
                                             }))
-                                            .child(field(&self.search, "Search keys…", self.focus == Focus::Search, self.caret)),
+                                            .child(self.ifield(Focus::Search, &self.search, "Search keys…", cx)),
                                     ),
                             )
                             .when(!self.sel.is_empty(), |d| {

@@ -53,7 +53,8 @@ Redis Manager is a native desktop app written in Rust with [GPUI](https://www.gp
 | --- | --- |
 | Enter | Run the search, the console command, or apply the open prompt |
 | Esc | Cancel the prompt and the delete confirmation |
-| Cmd or Ctrl+V | Paste into the focused field |
+| Mouse click, drag, double click | Place the caret, select, select a word (triple click: all) |
+| Cmd or Ctrl+A / C / X / V | Select all / copy / cut / paste in the focused field (Shift + arrows, Home, End select part of it) |
 
 ## Build and run
 

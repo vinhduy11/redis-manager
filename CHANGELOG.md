@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Mouse in text fields: a click places the caret, dragging selects, a double click selects a word, a triple click selects all, Shift+click extends the selection. Clicks on text that wraps onto several lines are approximate.
+
+### Fixed
+- Text fields can select text: Cmd/Ctrl+A selects everything in the focused field, Shift with the arrows, Home and End extends the selection, and Cmd/Ctrl+C and Cmd/Ctrl+X copy and cut it. Typing, pasting or deleting replaces the selection, and the selected text is highlighted.
 
 ## [0.3.0] - 2026-12-17
 ### Added
