@@ -775,7 +775,7 @@ impl Render for Root {
                                             this.focus = Focus::Search;
                                             cx.notify();
                                         }))
-                                        .child(field(&self.search, "Search keys (text or glob), Enter", self.focus == Focus::Search)),
+                                        .child(field(&self.search, "Search keys…", self.focus == Focus::Search)),
                                 ),
                             )
                             .child(div().id("tree").flex_1().overflow_y_scroll().children(self.tree(cx))),
