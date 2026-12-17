@@ -6,8 +6,8 @@ mod theme;
 
 use commands::Action;
 use gpui::{
-    div, prelude::*, px, rgb, size, AnyElement, App, Application, Bounds, Context, Div,
-    FocusHandle, KeyDownEvent, SharedString, Stateful, Window, WindowBounds, WindowOptions,
+    div, point, prelude::*, px, rgb, size, AnyElement, App, Application, Bounds, Context, Div,
+    FocusHandle, KeyDownEvent, SharedString, Stateful, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use std::collections::{HashMap, HashSet};
 use theme::*;
@@ -752,6 +752,7 @@ impl Render for Root {
             .bg(rgb(BG))
             .text_color(rgb(FG))
             .text_size(px(13.))
+            .when(cfg!(target_os = "macos"), |d| d.pt(px(30.)))
             .child(div().flex().bg(rgb(CARD)).border_b_1().border_color(rgb(BORDER)).children(self.conn_tabs(cx)))
             .children(tree_prompt)
             .child(
@@ -801,6 +802,12 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // macOS: dark title bar that blends with the theme (the root view adds top padding for it)
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Redis Manager".into()),
+                    appears_transparent: cfg!(target_os = "macos"),
+                    traffic_light_position: cfg!(target_os = "macos").then(|| point(px(13.), px(13.))),
+                }),
                 ..Default::default()
             },
             |window, cx| {
